@@ -155,7 +155,7 @@ public:
   CallbackProvider(const Settings &settings, ModelCallbackOutput &mco,
                    Workspace &workspace);
 
-  void factor(const double *w, const double r1, const double r2,
+  bool factor(const double *w, const double r1, const double r2,
               const double r3);
   void solve(const double *b, double *v);
   void add_Kx_to_y(const double *w, const double r1, const double r2,

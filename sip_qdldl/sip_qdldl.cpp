@@ -108,7 +108,7 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
   }
 }
 
-void CallbackProvider::factor(const double *w, const double r1, const double r2,
+bool CallbackProvider::factor(const double *w, const double r1, const double r2,
                               const double r3) {
   build_lhs(w, r1, r2, r3);
 
@@ -130,9 +130,11 @@ void CallbackProvider::factor(const double *w, const double r1, const double r2,
       lhs.rows, lhs.indptr, lhs.ind, workspace_.qdldl_workspace.iwork,
       workspace_.qdldl_workspace.Lnz, workspace_.qdldl_workspace.etree);
 
-  assert(sumLnz >= 0);
+  if (sumLnz < 0) {
+    return false;
+  }
 
-  [[maybe_unused]] const int num_pos_D_entries = QDLDL_factor(
+  const int num_pos_D_entries = QDLDL_factor(
       kkt_dim, lhs.indptr, lhs.ind, lhs.data, workspace_.qdldl_workspace.Lp,
       workspace_.qdldl_workspace.Li, workspace_.qdldl_workspace.Lx,
       workspace_.qdldl_workspace.D, workspace_.qdldl_workspace.Dinv,
@@ -140,7 +142,10 @@ void CallbackProvider::factor(const double *w, const double r1, const double r2,
       workspace_.qdldl_workspace.bwork, workspace_.qdldl_workspace.iwork,
       workspace_.qdldl_workspace.fwork);
 
-  assert(num_pos_D_entries >= 0);
+  if (num_pos_D_entries < 0) {
+    return false;
+  }
+  return num_pos_D_entries == get_x_dim();
 }
 
 void CallbackProvider::solve(const double *b, double *v) {
