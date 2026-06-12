@@ -155,11 +155,11 @@ public:
   CallbackProvider(const Settings &settings, ModelCallbackOutput &mco,
                    Workspace &workspace);
 
-  bool factor(const double *w, const double r1, const double r2,
-              const double r3);
+  bool factor(const double *w, const double r1, const double *r2,
+              const double *r3);
   void solve(const double *b, double *v);
-  void add_Kx_to_y(const double *w, const double r1, const double r2,
-                   const double r3, const double *x_x, const double *x_y,
+  void add_Kx_to_y(const double *w, const double r1, const double *r2,
+                   const double *r3, const double *x_x, const double *x_y,
                    const double *x_z, double *y_x, double *y_y, double *y_z);
   void add_Hx_to_y(const double *x, double *y);
   void add_Cx_to_y(const double *x, double *y);
@@ -169,13 +169,13 @@ public:
 
 private:
   // Builds the upper-triangle representation of the 3x3 KKT LHS:
-  //  K = [[ H + r1 I_x     C.T         G.T     ]
-  //       [     C        -r2 I_y        0      ]
-  //       [     G           0      -W - r3 I_z ]]
-  // Note that W is a diagonal matrix, and that r1, r2, r3
-  // are non-negative scalars.
-  void build_lhs(const double *w, const double r1, const double r2,
-                 const double r3);
+  //  K = [[ H + r1 I_x       C.T           G.T      ]
+  //       [     C        -diag(r2)          0       ]
+  //       [     G             0       -W - diag(r3) ]]
+  // Note that W is a diagonal matrix, r1 is a non-negative scalar, r2 has
+  // length y_dim, and r3 has length z_dim.
+  void build_lhs(const double *w, const double r1, const double *r2,
+                 const double *r3);
 
   int get_x_dim() const;
   int get_y_dim() const;

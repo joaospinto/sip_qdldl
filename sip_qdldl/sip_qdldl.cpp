@@ -28,11 +28,11 @@ int CallbackProvider::get_kkt_dim() const {
 }
 
 void CallbackProvider::build_lhs(const double *w, const double r1,
-                                 const double r2, const double r3) {
+                                 const double *r2, const double *r3) {
   // This function builds the following matrix in CSC format:
   // [ H + r1 I     C.T          G.T    ]
-  // [    0      -r2 * I_y        0     ]
-  // [    0          0        -W - r3 I ]
+  // [    0       -diag(r2)       0     ]
+  // [    0           0      -W - diag(r3) ]
   const int x_dim = get_x_dim();
   const int y_dim = get_y_dim();
   const int z_dim = get_z_dim();
@@ -81,10 +81,10 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
       lhs.data[k] = mco_.jacobian_c.data[j];
       ++k;
     }
-    // Fill -r2 * I_y column.
+    // Fill -r2 column.
     const int row = x_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = -r2;
+    lhs.data[k] = -r2[i];
     ++k;
     lhs.indptr[row + 1] = k;
   }
@@ -99,17 +99,17 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
       lhs.data[k] = mco_.jacobian_g.data[j];
       ++k;
     }
-    // Fill -W - r3 I column.
+    // Fill -W - r3 column.
     const int row = x_dim + y_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = -w[i] - r3;
+    lhs.data[k] = -w[i] - r3[i];
     ++k;
     lhs.indptr[row + 1] = k;
   }
 }
 
-bool CallbackProvider::factor(const double *w, const double r1, const double r2,
-                              const double r3) {
+bool CallbackProvider::factor(const double *w, const double r1,
+                              const double *r2, const double *r3) {
   build_lhs(w, r1, r2, r3);
 
   if (settings_.permute_kkt_system) {
@@ -174,7 +174,7 @@ void CallbackProvider::solve(const double *b, double *v) {
 }
 
 void CallbackProvider::add_Kx_to_y(const double *w, const double r1,
-                                   const double r2, const double r3,
+                                   const double *r2, const double *r3,
                                    const double *x_x, const double *x_y,
                                    const double *x_z, double *y_x, double *y_y,
                                    double *y_z) {
@@ -190,10 +190,10 @@ void CallbackProvider::add_Kx_to_y(const double *w, const double r1,
     y_x[i] += r1 * x_x[i];
   }
   for (int i = 0; i < y_dim; ++i) {
-    y_y[i] -= r2 * x_y[i];
+    y_y[i] -= r2[i] * x_y[i];
   }
   for (int i = 0; i < z_dim; ++i) {
-    y_z[i] -= (w[i] + r3) * x_z[i];
+    y_z[i] -= (w[i] + r3[i]) * x_z[i];
   }
 }
 
