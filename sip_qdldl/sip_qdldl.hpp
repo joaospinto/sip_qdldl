@@ -74,6 +74,8 @@ struct Workspace {
   QDLDLWorkspace qdldl_workspace;
   // Stores the permutation workspace.
   int *permutation_workspace;
+  // Maps entries of the unpermuted KKT matrix to the permuted matrix.
+  int *permuted_lhs_data_indices;
 
   // To dynamically allocate the required memory.
   void reserve(int kkt_dim, int kkt_nnz, int kkt_L_nnz);
@@ -88,7 +90,7 @@ struct Workspace {
       -> int {
     return KKTWorkspace::num_bytes(kkt_dim, kkt_nnz) +
            QDLDLWorkspace::num_bytes(kkt_dim, kkt_L_nnz) +
-           kkt_dim * sizeof(int);
+           (kkt_dim + kkt_nnz) * sizeof(int);
   }
 };
 
@@ -185,6 +187,7 @@ private:
   const Settings &settings_;
   ModelCallbackOutput &mco_;
   Workspace &workspace_;
+  bool symbolic_factorization_initialized_ = false;
 };
 
 } // namespace sip_qdldl

@@ -63,7 +63,7 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
         ++k;
       }
     }
-    if (!added_r1_term && r1 > 0.0) {
+    if (!added_r1_term) {
       lhs.ind[k] = i;
       lhs.data[k] = r1;
       ++k;
@@ -114,10 +114,20 @@ bool CallbackProvider::factor(const double *w, const double r1,
 
   if (settings_.permute_kkt_system) {
     assert(settings_.kkt_pinv != nullptr);
-    int *AtoC = nullptr;
-    permute(workspace_.kkt_workspace.lhs, settings_.kkt_pinv,
-            workspace_.permutation_workspace, AtoC,
-            workspace_.kkt_workspace.permuted_lhs);
+    if (!symbolic_factorization_initialized_) {
+      permute(workspace_.kkt_workspace.lhs, settings_.kkt_pinv,
+              workspace_.permutation_workspace,
+              workspace_.permuted_lhs_data_indices,
+              workspace_.kkt_workspace.permuted_lhs);
+    } else {
+      const auto &lhs = workspace_.kkt_workspace.lhs;
+      auto &permuted_lhs = workspace_.kkt_workspace.permuted_lhs;
+      const int nnz = lhs.indptr[lhs.cols];
+      for (int i = 0; i < nnz; ++i) {
+        permuted_lhs.data[workspace_.permuted_lhs_data_indices[i]] =
+            lhs.data[i];
+      }
+    }
   }
 
   const auto &lhs = settings_.permute_kkt_system
@@ -126,12 +136,14 @@ bool CallbackProvider::factor(const double *w, const double r1,
 
   const int kkt_dim = get_kkt_dim();
 
-  [[maybe_unused]] const int sumLnz = QDLDL_etree(
-      lhs.rows, lhs.indptr, lhs.ind, workspace_.qdldl_workspace.iwork,
-      workspace_.qdldl_workspace.Lnz, workspace_.qdldl_workspace.etree);
-
-  if (sumLnz < 0) {
-    return false;
+  if (!symbolic_factorization_initialized_) {
+    const int sumLnz = QDLDL_etree(
+        lhs.rows, lhs.indptr, lhs.ind, workspace_.qdldl_workspace.iwork,
+        workspace_.qdldl_workspace.Lnz, workspace_.qdldl_workspace.etree);
+    if (sumLnz < 0) {
+      return false;
+    }
+    symbolic_factorization_initialized_ = true;
   }
 
   const int num_pos_D_entries = QDLDL_factor(
@@ -309,12 +321,14 @@ void Workspace::reserve(int kkt_dim, int kkt_nnz, int kkt_L_nnz) {
   kkt_workspace.reserve(kkt_dim, kkt_nnz);
   qdldl_workspace.reserve(kkt_dim, kkt_L_nnz);
   permutation_workspace = new int[kkt_dim];
+  permuted_lhs_data_indices = new int[kkt_nnz];
 }
 
 void Workspace::free() {
   kkt_workspace.free();
   qdldl_workspace.free();
   delete[] permutation_workspace;
+  delete[] permuted_lhs_data_indices;
 }
 
 auto Workspace::mem_assign(int kkt_dim, int kkt_nnz, int kkt_L_nnz,
@@ -327,6 +341,9 @@ auto Workspace::mem_assign(int kkt_dim, int kkt_nnz, int kkt_L_nnz,
   permutation_workspace =
       reinterpret_cast<decltype(permutation_workspace)>(mem_ptr + cum_size);
   cum_size += kkt_dim * sizeof(int);
+  permuted_lhs_data_indices = reinterpret_cast<
+      decltype(permuted_lhs_data_indices)>(mem_ptr + cum_size);
+  cum_size += kkt_nnz * sizeof(int);
 
   return cum_size;
 }
