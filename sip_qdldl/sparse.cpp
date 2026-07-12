@@ -23,6 +23,7 @@ auto SparseMatrix::mem_assign(int dim, int nnz, unsigned char *mem_ptr) -> int {
   cum_size += nnz * sizeof(int);
   indptr = reinterpret_cast<decltype(indptr)>(mem_ptr + cum_size);
   cum_size += (dim + 1) * sizeof(int);
+  cum_size = align_memory_offset(cum_size, alignof(double));
   data = reinterpret_cast<decltype(data)>(mem_ptr + cum_size);
   cum_size += nnz * sizeof(double);
   return cum_size;

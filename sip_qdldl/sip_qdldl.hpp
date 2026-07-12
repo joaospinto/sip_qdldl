@@ -40,8 +40,13 @@ struct QDLDLWorkspace {
 
   // For knowing how much memory to pre-allocate.
   static constexpr auto num_bytes(int kkt_dim, int kkt_L_nnz) -> int {
-    return (7 * kkt_dim + 1) * sizeof(int) + kkt_dim * sizeof(unsigned char) +
-           (4 * kkt_dim + kkt_L_nnz) * sizeof(double);
+    int out = 5 * kkt_dim * sizeof(int) + kkt_dim * sizeof(unsigned char);
+    out = align_memory_offset(out, alignof(double));
+    out += kkt_dim * sizeof(double);
+    out += (kkt_dim + 1 + kkt_L_nnz) * sizeof(int);
+    out = align_memory_offset(out, alignof(double));
+    out += (3 * kkt_dim + kkt_L_nnz) * sizeof(double);
+    return out;
   }
 };
 

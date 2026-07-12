@@ -1,4 +1,4 @@
-load("@rules_cc//cc:defs.bzl", "cc_library")
+load("@rules_cc//cc:defs.bzl", "cc_library", "cc_test")
 
 cc_library(
 	name = "sparse",
@@ -16,4 +16,10 @@ cc_library(
     ":sparse",
   ],
   visibility = ["//visibility:public",],
+)
+
+cc_test(
+    name = "sip_qdldl_test",
+    srcs = ["sip_qdldl_test.cpp"],
+    deps = [":sip_qdldl"],
 )

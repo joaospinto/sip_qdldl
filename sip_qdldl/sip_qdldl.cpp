@@ -273,6 +273,7 @@ auto QDLDLWorkspace::mem_assign(int kkt_dim, int kkt_L_nnz,
   bwork = reinterpret_cast<decltype(bwork)>(mem_ptr + cum_size);
   cum_size += kkt_dim * sizeof(unsigned char);
 
+  cum_size = align_memory_offset(cum_size, alignof(double));
   fwork = reinterpret_cast<decltype(fwork)>(mem_ptr + cum_size);
   cum_size += kkt_dim * sizeof(double);
 
@@ -282,6 +283,7 @@ auto QDLDLWorkspace::mem_assign(int kkt_dim, int kkt_L_nnz,
   Li = reinterpret_cast<decltype(Li)>(mem_ptr + cum_size);
   cum_size += kkt_L_nnz * sizeof(int);
 
+  cum_size = align_memory_offset(cum_size, alignof(double));
   Lx = reinterpret_cast<decltype(Lx)>(mem_ptr + cum_size);
   cum_size += kkt_L_nnz * sizeof(double);
 
@@ -341,8 +343,8 @@ auto Workspace::mem_assign(int kkt_dim, int kkt_nnz, int kkt_L_nnz,
   permutation_workspace =
       reinterpret_cast<decltype(permutation_workspace)>(mem_ptr + cum_size);
   cum_size += kkt_dim * sizeof(int);
-  permuted_lhs_data_indices = reinterpret_cast<
-      decltype(permuted_lhs_data_indices)>(mem_ptr + cum_size);
+  permuted_lhs_data_indices =
+      reinterpret_cast<decltype(permuted_lhs_data_indices)>(mem_ptr + cum_size);
   cum_size += kkt_nnz * sizeof(int);
 
   return cum_size;

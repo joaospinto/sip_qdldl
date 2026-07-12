@@ -4,6 +4,10 @@
 
 namespace sip_qdldl {
 
+constexpr auto align_memory_offset(int offset, int alignment) -> int {
+  return ((offset + alignment - 1) / alignment) * alignment;
+}
+
 struct SparseMatrix {
   // The number of rows of the matrix.
   int rows;
@@ -24,7 +28,9 @@ struct SparseMatrix {
 
   // For knowing how much memory to pre-allocate.
   static constexpr auto num_bytes(int dim, int nnz) -> int {
-    return (nnz + dim + 1) * sizeof(int) + nnz * sizeof(double);
+    const int index_bytes = (nnz + dim + 1) * sizeof(int);
+    return align_memory_offset(index_bytes, alignof(double)) +
+           nnz * sizeof(double);
   }
 
   // For using pre-allocated (possibly statically allocated) memory.
