@@ -361,7 +361,7 @@ void CallbackProvider::add_Hx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Cx_to_y(const double *x, double *y) {
-  add_transposed_Ax_to_y_compensated(mco_.jacobian_c, x, y);
+  add_Ax_to_y(mco_.jacobian_c, x, y);
 }
 
 void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
