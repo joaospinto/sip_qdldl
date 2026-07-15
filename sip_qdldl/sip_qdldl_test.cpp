@@ -133,17 +133,6 @@ void run_case(bool permuted, bool use_mem_assign) {
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
 
-  const sip_qdldl::Settings retained_settings{
-      .permute_kkt_system = permuted,
-      .kkt_pinv = permuted ? permutation.data() : nullptr,
-      .eliminate_singleton_inequality_rows = eliminate_singletons.data(),
-  };
-  sip_qdldl::CallbackProvider retained_provider(retained_settings, model,
-                                                workspace);
-  check_factor_and_solve(retained_provider, 0.25, 2.0, 1.5, 0.25, 0.125,
-                         permuted ? "retained permuted factorization failed"
-                                  : "retained unpermuted factorization failed");
-
   // Invalid marked rows fail instead of changing the symbolic factor pattern.
   constexpr double invalid_w = -1.5;
   constexpr double r2 = 2.0;
@@ -345,6 +334,7 @@ void check_eliminated_inequality_row() {
                        solution.data() + local_x_dim, result_x.data(), nullptr,
                        result_z.data());
   result_x[0] += factorization_regularization * solution[0];
+  result_z[0] -= factorization_regularization * solution[local_x_dim];
   require(std::fabs(result_x[0] - rhs[0]) < 1e-9,
           "eliminated inequality solve has an inaccurate primal row");
   require(std::fabs(result_z[0] - rhs[1]) < 1e-9,

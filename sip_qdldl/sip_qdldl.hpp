@@ -12,8 +12,7 @@ struct Settings {
   // A permutation for reducing fill-in in the KKT system.
   const int *kkt_pinv{nullptr};
   // Optional per-inequality mask selecting constant singleton rows to
-  // eliminate before factorization when there is no equality block. Marked
-  // rows must remain singleton.
+  // eliminate before factorization. Marked rows must remain singleton.
   const std::uint8_t *eliminate_singleton_inequality_rows{nullptr};
 };
 

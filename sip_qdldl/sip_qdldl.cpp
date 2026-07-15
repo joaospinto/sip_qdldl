@@ -62,8 +62,8 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
   // [ H + (r1 + e) I       C.T              G.T         ]
   // [        0         -diag(r2 + e)          0          ]
   // [        0               0        -W - diag(r3 + e) ]
-  // where e is factorization_regularization. Eliminated singleton rows retain
-  // their target diagonal because their primal Schur contribution is exact.
+  // where e is factorization_regularization. Singleton inequality rows are
+  // eliminated exactly from this regularized factor matrix.
   // Singleton inequality rows are eliminated into the primal block before
   // this matrix is factored.
   const int x_dim = get_x_dim();
@@ -71,7 +71,7 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
   const int z_dim = get_z_dim();
 
   singleton_inequality_elimination_active_ =
-      settings_.eliminate_singleton_inequality_rows != nullptr && y_dim == 0;
+      settings_.eliminate_singleton_inequality_rows != nullptr;
   double *schur_diagonal = workspace_.qdldl_workspace.fwork;
   if (singleton_inequality_elimination_active_) {
     std::fill_n(schur_diagonal, x_dim, 0.0);
@@ -85,7 +85,8 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
       }
       const int x_index = mco_.jacobian_g.ind[jacobian_index];
       const double coefficient = mco_.jacobian_g.data[jacobian_index];
-      const double diagonal = w[z_index] + r3[z_index];
+      const double diagonal =
+          w[z_index] + r3[z_index] + factorization_regularization;
       const double schur_term = coefficient * coefficient / diagonal;
       if (!std::isfinite(coefficient) || !std::isfinite(diagonal) ||
           diagonal <= 0.0 || !std::isfinite(schur_term)) {
@@ -170,11 +171,7 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
     // Fill -W - r3 column.
     const int row = x_dim + y_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] =
-        -w[i] - r3[i] -
-        (singleton_inequality_elimination_active_ && eliminate_singleton
-             ? 0.0
-             : factorization_regularization);
+    lhs.data[k] = -w[i] - r3[i] - factorization_regularization;
     ++k;
     lhs.indptr[row + 1] = k;
   }
