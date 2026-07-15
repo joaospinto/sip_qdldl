@@ -2,6 +2,8 @@
 
 #include "sparse.hpp"
 
+#include <cstdint>
+
 namespace sip_qdldl {
 
 struct Settings {
@@ -9,6 +11,9 @@ struct Settings {
   bool permute_kkt_system = false;
   // A permutation for reducing fill-in in the KKT system.
   const int *kkt_pinv{nullptr};
+  // Optional per-inequality mask selecting constant singleton rows to
+  // eliminate before factorization. Marked rows must remain singleton.
+  const std::uint8_t *eliminate_singleton_inequality_rows{nullptr};
 };
 
 struct QDLDLWorkspace {
@@ -181,7 +186,7 @@ private:
   //       [     G             0       -W - diag(r3) ]]
   // Note that W is a diagonal matrix, r1 is a non-negative scalar, r2 has
   // length y_dim, and r3 has length z_dim.
-  void build_lhs(const double *w, const double r1, const double *r2,
+  bool build_lhs(const double *w, const double r1, const double *r2,
                  const double *r3);
 
   int get_x_dim() const;

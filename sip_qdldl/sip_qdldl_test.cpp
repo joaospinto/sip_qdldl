@@ -95,9 +95,11 @@ void run_case(bool permuted, bool use_mem_assign) {
   }
 
   constexpr std::array permutation{2, 0, 3, 1};
+  constexpr std::array<std::uint8_t, z_dim> eliminate_singletons{1};
   const sip_qdldl::Settings settings{
       .permute_kkt_system = permuted,
       .kkt_pinv = permuted ? permutation.data() : nullptr,
+      .eliminate_singleton_inequality_rows = eliminate_singletons.data(),
   };
   sip_qdldl::CallbackProvider provider(settings, model, workspace);
 
@@ -116,6 +118,13 @@ void run_case(bool permuted, bool use_mem_assign) {
   check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25,
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
+
+  // Invalid marked rows fail instead of changing the symbolic factor pattern.
+  constexpr double invalid_w = -1.5;
+  constexpr double r2 = 2.0;
+  constexpr double r3 = 1.5;
+  require(!provider.factor(&invalid_w, 0.25, &r2, &r3),
+          "invalid marked singleton factorization succeeded");
 
   if (!use_mem_assign) {
     workspace.free();
@@ -170,6 +179,85 @@ void check_odd_dimension_memory_alignment() {
           "nested QDLDL Lx is misaligned");
 }
 
+void check_retained_inequality_row() {
+  constexpr int retained_x_dim = 2;
+  constexpr int retained_z_dim = 1;
+  constexpr int retained_kkt_dim = retained_x_dim + retained_z_dim;
+  constexpr int retained_kkt_nnz = 5;
+  constexpr int retained_kkt_l_nnz = 3;
+
+  sip_qdldl::ModelCallbackOutput model;
+  model.reserve(retained_x_dim, retained_z_dim, 0, 2, 0, 2, true, true);
+
+  auto &hessian = model.upper_hessian_lagrangian;
+  hessian.rows = retained_x_dim;
+  hessian.cols = retained_x_dim;
+  hessian.is_transposed = false;
+  hessian.indptr[0] = 0;
+  hessian.indptr[1] = 1;
+  hessian.indptr[2] = 2;
+  hessian.ind[0] = 0;
+  hessian.ind[1] = 1;
+  hessian.data[0] = 4.0;
+  hessian.data[1] = 5.0;
+
+  auto &jacobian_c = model.jacobian_c;
+  jacobian_c.rows = retained_x_dim;
+  jacobian_c.cols = 0;
+  jacobian_c.is_transposed = true;
+  jacobian_c.indptr[0] = 0;
+
+  auto &jacobian_g = model.jacobian_g;
+  jacobian_g.rows = retained_x_dim;
+  jacobian_g.cols = retained_z_dim;
+  jacobian_g.is_transposed = true;
+  jacobian_g.indptr[0] = 0;
+  jacobian_g.indptr[1] = 2;
+  jacobian_g.ind[0] = 0;
+  jacobian_g.ind[1] = 1;
+  jacobian_g.data[0] = 1.0;
+  jacobian_g.data[1] = 2.0;
+
+  sip_qdldl::Workspace workspace;
+  workspace.reserve(retained_kkt_dim, retained_kkt_nnz, retained_kkt_l_nnz);
+  const sip_qdldl::Settings settings{};
+  sip_qdldl::CallbackProvider provider(settings, model, workspace);
+
+  constexpr double w = 1.25;
+  constexpr double r1 = 0.2;
+  constexpr double r3 = 0.3;
+  require(provider.factor(&w, r1, nullptr, &r3),
+          "retained inequality factorization failed");
+
+  const std::array rhs{1.0, -2.0, 3.0};
+  std::array<double, retained_kkt_dim> solution{};
+  provider.solve(rhs.data(), solution.data());
+
+  std::array<double, retained_x_dim> result_x{};
+  std::array<double, retained_z_dim> result_z{};
+  provider.add_Kx_to_y(&w, r1, nullptr, &r3, solution.data(), nullptr,
+                       solution.data() + retained_x_dim, result_x.data(),
+                       nullptr, result_z.data());
+  require(std::fabs(result_x[0] - rhs[0]) < 1e-9,
+          "retained inequality solve has an inaccurate first primal row");
+  require(std::fabs(result_x[1] - rhs[1]) < 1e-9,
+          "retained inequality solve has an inaccurate second primal row");
+  require(std::fabs(result_z[0] - rhs[2]) < 1e-9,
+          "retained inequality solve has an inaccurate inequality row");
+
+  constexpr std::array<std::uint8_t, retained_z_dim> eliminate_singletons{1};
+  const sip_qdldl::Settings invalid_settings{
+      .eliminate_singleton_inequality_rows = eliminate_singletons.data(),
+  };
+  sip_qdldl::CallbackProvider invalid_provider(invalid_settings, model,
+                                               workspace);
+  require(!invalid_provider.factor(&w, r1, nullptr, &r3),
+          "marked non-singleton inequality factorization succeeded");
+
+  workspace.free();
+  model.free();
+}
+
 } // namespace
 
 int main() {
@@ -179,6 +267,7 @@ int main() {
     run_case(false, true);
     run_case(true, true);
     check_odd_dimension_memory_alignment();
+    check_retained_inequality_row();
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;
