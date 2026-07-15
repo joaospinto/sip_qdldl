@@ -271,6 +271,39 @@ void check_regularization_of_retained_inequality_row() {
   model.free();
 }
 
+void check_compensated_constraint_product() {
+  constexpr int local_x_dim = 3;
+  constexpr int local_y_dim = 1;
+
+  sip_qdldl::ModelCallbackOutput model;
+  model.reserve(local_x_dim, 0, local_y_dim, 0, 3, 0, true, true);
+
+  auto &jacobian_c = model.jacobian_c;
+  jacobian_c.rows = local_x_dim;
+  jacobian_c.cols = local_y_dim;
+  jacobian_c.is_transposed = true;
+  jacobian_c.indptr[0] = 0;
+  jacobian_c.indptr[1] = 3;
+  jacobian_c.ind[0] = 0;
+  jacobian_c.ind[1] = 1;
+  jacobian_c.ind[2] = 2;
+  jacobian_c.data[0] = 1e16;
+  jacobian_c.data[1] = 1.0;
+  jacobian_c.data[2] = -1e16;
+
+  sip_qdldl::Workspace workspace;
+  const sip_qdldl::Settings settings{};
+  sip_qdldl::CallbackProvider provider(settings, model, workspace);
+
+  constexpr std::array x{1.0, 1.0, 1.0};
+  std::array<double, local_y_dim> result{};
+  provider.add_Cx_to_y(x.data(), result.data());
+  require(result[0] == 1.0,
+          "constraint product lost a representable cancellation residual");
+
+  model.free();
+}
+
 } // namespace
 
 int main() {
@@ -281,6 +314,7 @@ int main() {
     run_case(true, true);
     check_odd_dimension_memory_alignment();
     check_regularization_of_retained_inequality_row();
+    check_compensated_constraint_product();
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;

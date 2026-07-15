@@ -7,6 +7,26 @@
 #include <qdldl.h>
 
 namespace sip_qdldl {
+namespace {
+
+void add_transposed_Ax_to_y_compensated(const ConstSparseMatrix &a,
+                                        const double *x, double *y) {
+  assert(a.is_transposed);
+  for (int row = 0; row < a.cols; ++row) {
+    double sum = y[row];
+    double correction = 0.0;
+    for (int index = a.indptr[row]; index < a.indptr[row + 1]; ++index) {
+      const double term = a.data[index] * x[a.ind[index]];
+      const double next = sum + term;
+      correction += std::abs(sum) >= std::abs(term) ? (sum - next) + term
+                                                    : (term - next) + sum;
+      sum = next;
+    }
+    y[row] = sum + correction;
+  }
+}
+
+} // namespace
 
 CallbackProvider::CallbackProvider(const Settings &settings,
                                    ModelCallbackOutput &mco,
@@ -36,7 +56,8 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
   // [        0         -diag(r2 + e)          0          ]
   // [        0               0        -W - diag(r3 + e) ]
   // where e is factorization_regularization. Singleton inequality rows are
-  // eliminated into the primal block before this matrix is factored.
+  // eliminated exactly into the primal block before this matrix is factored,
+  // so their pivots retain the unperturbed target diagonal.
   const int x_dim = get_x_dim();
   const int y_dim = get_y_dim();
   const int z_dim = get_z_dim();
@@ -281,7 +302,7 @@ void CallbackProvider::add_Hx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Cx_to_y(const double *x, double *y) {
-  add_Ax_to_y(mco_.jacobian_c, x, y);
+  add_transposed_Ax_to_y_compensated(mco_.jacobian_c, x, y);
 }
 
 void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
@@ -289,7 +310,7 @@ void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Gx_to_y(const double *x, double *y) {
-  add_Ax_to_y(mco_.jacobian_g, x, y);
+  add_transposed_Ax_to_y_compensated(mco_.jacobian_g, x, y);
 }
 
 void CallbackProvider::add_GTx_to_y(const double *x, double *y) {
