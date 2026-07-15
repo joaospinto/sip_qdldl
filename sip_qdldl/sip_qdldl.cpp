@@ -10,6 +10,23 @@ namespace sip_qdldl {
 
 namespace {
 
+void add_transposed_Ax_to_y_compensated(const ConstSparseMatrix &a,
+                                        const double *x, double *y) {
+  assert(a.is_transposed);
+  for (int row = 0; row < a.cols; ++row) {
+    double sum = y[row];
+    double correction = 0.0;
+    for (int index = a.indptr[row]; index < a.indptr[row + 1]; ++index) {
+      const double term = a.data[index] * x[a.ind[index]];
+      const double next = sum + term;
+      correction += std::abs(sum) >= std::abs(term) ? (sum - next) + term
+                                                    : (term - next) + sum;
+      sum = next;
+    }
+    y[row] = sum + correction;
+  }
+}
+
 auto eliminate_singleton_inequality(const Settings &settings, const int index)
     -> bool {
   return settings.eliminate_singleton_inequality_rows != nullptr &&
@@ -39,11 +56,14 @@ int CallbackProvider::get_kkt_dim() const {
 }
 
 bool CallbackProvider::build_lhs(const double *w, const double r1,
-                                 const double *r2, const double *r3) {
+                                 const double *r2, const double *r3,
+                                 const double factorization_regularization) {
   // This function builds the following matrix in CSC format:
-  // [ H + r1 I       C.T              G.T       ]
-  // [     0       -diag(r2)             0        ]
-  // [     0           0        -W - diag(r3)    ]
+  // [ H + (r1 + e) I       C.T              G.T         ]
+  // [        0         -diag(r2 + e)          0          ]
+  // [        0               0        -W - diag(r3 + e) ]
+  // where e is factorization_regularization. Eliminated singleton rows retain
+  // their target diagonal because their primal Schur contribution is exact.
   // Singleton inequality rows are eliminated into the primal block before
   // this matrix is factored.
   const int x_dim = get_x_dim();
@@ -98,7 +118,7 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
           if (singleton_inequality_elimination_active_) {
             lhs.data[k] += schur_diagonal[i];
           }
-          lhs.data[k] += r1;
+          lhs.data[k] += r1 + factorization_regularization;
           added_r1_term = true;
         }
         ++k;
@@ -107,7 +127,7 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
     if (!added_r1_term) {
       lhs.ind[k] = i;
       lhs.data[k] =
-          r1 +
+          r1 + factorization_regularization +
           (singleton_inequality_elimination_active_ ? schur_diagonal[i] : 0.0);
       ++k;
     }
@@ -127,7 +147,7 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
     // Fill -r2 column.
     const int row = x_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = -r2[i];
+    lhs.data[k] = -(r2[i] + factorization_regularization);
     ++k;
     lhs.indptr[row + 1] = k;
   }
@@ -150,7 +170,11 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
     // Fill -W - r3 column.
     const int row = x_dim + y_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = -w[i] - r3[i];
+    lhs.data[k] =
+        -w[i] - r3[i] -
+        (singleton_inequality_elimination_active_ && eliminate_singleton
+             ? 0.0
+             : factorization_regularization);
     ++k;
     lhs.indptr[row + 1] = k;
   }
@@ -158,8 +182,9 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
 }
 
 bool CallbackProvider::factor(const double *w, const double r1,
-                              const double *r2, const double *r3) {
-  if (!build_lhs(w, r1, r2, r3)) {
+                              const double *r2, const double *r3,
+                              const double factorization_regularization) {
+  if (!build_lhs(w, r1, r2, r3, factorization_regularization)) {
     return false;
   }
 
@@ -303,7 +328,7 @@ void CallbackProvider::add_Hx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Cx_to_y(const double *x, double *y) {
-  add_Ax_to_y(mco_.jacobian_c, x, y);
+  add_transposed_Ax_to_y_compensated(mco_.jacobian_c, x, y);
 }
 
 void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
@@ -311,7 +336,7 @@ void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Gx_to_y(const double *x, double *y) {
-  add_Ax_to_y(mco_.jacobian_g, x, y);
+  add_transposed_Ax_to_y_compensated(mco_.jacobian_g, x, y);
 }
 
 void CallbackProvider::add_GTx_to_y(const double *x, double *y) {
