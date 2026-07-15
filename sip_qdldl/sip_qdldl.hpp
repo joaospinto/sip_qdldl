@@ -14,6 +14,9 @@ struct Settings {
   // Optional per-inequality mask selecting constant singleton rows to
   // eliminate before factorization. Marked rows must remain singleton.
   const std::uint8_t *eliminate_singleton_inequality_rows{nullptr};
+  // Retain the augmented KKT block when its elimination would create a Schur
+  // diagonal larger than this multiple of the corresponding primal-row scale.
+  double maximum_singleton_schur_diagonal_ratio = 1e6;
 };
 
 struct QDLDLWorkspace {
@@ -198,6 +201,7 @@ private:
   ModelCallbackOutput &mco_;
   Workspace &workspace_;
   bool symbolic_factorization_initialized_ = false;
+  bool singleton_inequality_elimination_active_ = false;
 };
 
 } // namespace sip_qdldl

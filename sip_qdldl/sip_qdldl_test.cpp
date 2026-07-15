@@ -13,7 +13,7 @@ constexpr int x_dim = 2;
 constexpr int y_dim = 1;
 constexpr int z_dim = 1;
 constexpr int kkt_dim = x_dim + y_dim + z_dim;
-constexpr int kkt_nnz = 7;
+constexpr int kkt_nnz = 8;
 constexpr int kkt_l_nnz = 6;
 
 void require(bool condition, const char *message) {
@@ -23,7 +23,7 @@ void require(bool condition, const char *message) {
 }
 
 void initialize_model(sip_qdldl::ModelCallbackOutput &model) {
-  model.reserve(x_dim, z_dim, y_dim, 2, 1, 1, true, true);
+  model.reserve(x_dim, z_dim, y_dim, 2, 2, 1, true, true);
 
   auto &hessian = model.upper_hessian_lagrangian;
   hessian.rows = x_dim;
@@ -42,9 +42,11 @@ void initialize_model(sip_qdldl::ModelCallbackOutput &model) {
   jacobian_c.cols = y_dim;
   jacobian_c.is_transposed = true;
   jacobian_c.indptr[0] = 0;
-  jacobian_c.indptr[1] = 1;
+  jacobian_c.indptr[1] = 2;
   jacobian_c.ind[0] = 0;
+  jacobian_c.ind[1] = 1;
   jacobian_c.data[0] = 2.0;
+  jacobian_c.data[1] = -1.0;
 
   auto &jacobian_g = model.jacobian_g;
   jacobian_g.rows = x_dim;
@@ -118,6 +120,18 @@ void run_case(bool permuted, bool use_mem_assign) {
   check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25,
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
+
+  const sip_qdldl::Settings retained_settings{
+      .permute_kkt_system = permuted,
+      .kkt_pinv = permuted ? permutation.data() : nullptr,
+      .eliminate_singleton_inequality_rows = eliminate_singletons.data(),
+      .maximum_singleton_schur_diagonal_ratio = 0.0,
+  };
+  sip_qdldl::CallbackProvider retained_provider(retained_settings, model,
+                                                workspace);
+  check_factor_and_solve(retained_provider, 0.25, 2.0, 1.5, 0.25,
+                         permuted ? "retained permuted factorization failed"
+                                  : "retained unpermuted factorization failed");
 
   // Invalid marked rows fail instead of changing the symbolic factor pattern.
   constexpr double invalid_w = -1.5;
