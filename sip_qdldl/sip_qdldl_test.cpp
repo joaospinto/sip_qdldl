@@ -62,6 +62,7 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
                             const double r1, const double r2, const double r3,
                             const double w,
                             const double factorization_regularization,
+                            const double *primal_regularization_scaling,
                             const char *factorization_error) {
   require(provider.factor(&w, r1, &r2, &r3, factorization_regularization),
           factorization_error);
@@ -77,7 +78,10 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
                        solution.data() + x_dim, solution.data() + x_dim + y_dim,
                        result_x.data(), result_y.data(), result_z.data());
   for (int i = 0; i < x_dim; ++i) {
-    result_x[i] += factorization_regularization * solution[i];
+    const double scaling = primal_regularization_scaling == nullptr
+                               ? 1.0
+                               : primal_regularization_scaling[i];
+    result_x[i] += factorization_regularization * scaling * solution[i];
   }
   for (int i = 0; i < y_dim; ++i) {
     result_y[i] -= factorization_regularization * solution[x_dim + i];
@@ -90,7 +94,8 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
   }
 }
 
-void run_case(bool permuted, bool use_mem_assign) {
+void run_case(bool permuted, bool use_mem_assign,
+              bool scale_primal_regularization) {
   sip_qdldl::ModelCallbackOutput model;
   initialize_model(model);
 
@@ -106,8 +111,12 @@ void run_case(bool permuted, bool use_mem_assign) {
   }
 
   constexpr std::array permutation{2, 0, 3, 1};
+  constexpr std::array primal_regularization_scaling{0.25, 4.0};
   const sip_qdldl::Settings settings{
       .permute_kkt_system = permuted,
+      .primal_regularization_scaling =
+          scale_primal_regularization ? primal_regularization_scaling.data()
+                                      : nullptr,
       .kkt_pinv = permuted ? permutation.data() : nullptr,
   };
   sip_qdldl::CallbackProvider provider(settings, model, workspace);
@@ -115,6 +124,7 @@ void run_case(bool permuted, bool use_mem_assign) {
   // The first factorization establishes the symbolic structure, including a
   // regularization diagonal missing from the supplied Hessian pattern.
   check_factor_and_solve(provider, 1.0, 0.5, 0.75, 1.25, 0.0,
+                         settings.primal_regularization_scaling,
                          permuted ? "initial permuted factorization failed"
                                   : "initial unpermuted factorization failed");
 
@@ -125,6 +135,7 @@ void run_case(bool permuted, bool use_mem_assign) {
   model.jacobian_c.data[0] = 0.5;
   model.jacobian_g.data[0] = 4.0;
   check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25, 0.125,
+                         settings.primal_regularization_scaling,
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
 
@@ -376,10 +387,12 @@ void check_compensated_constraint_product() {
 
 int main() {
   try {
-    run_case(false, false);
-    run_case(true, false);
-    run_case(false, true);
-    run_case(true, true);
+    for (const bool scale_primal_regularization : {false, true}) {
+      run_case(false, false, scale_primal_regularization);
+      run_case(true, false, scale_primal_regularization);
+      run_case(false, true, scale_primal_regularization);
+      run_case(true, true, scale_primal_regularization);
+    }
     check_odd_dimension_memory_alignment();
     check_retained_inequality_row();
     check_eliminated_inequality_row();

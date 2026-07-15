@@ -11,6 +11,9 @@ struct Settings {
   bool permute_kkt_system = false;
   // Whether to use compensated summation for constraint products.
   bool compensate_constraint_products = false;
+  // Optional per-primal-coordinate scale applied to scalar primal
+  // regularization terms.
+  const double *primal_regularization_scaling{nullptr};
   // A permutation for reducing fill-in in the KKT system.
   const int *kkt_pinv{nullptr};
   // Optional per-inequality indicators for constant, structurally singleton
@@ -197,6 +200,7 @@ private:
   int get_y_dim() const;
   int get_z_dim() const;
   int get_kkt_dim() const;
+  double scale_primal_regularization(int index, double value) const;
 
   const Settings &settings_;
   ModelCallbackOutput &mco_;

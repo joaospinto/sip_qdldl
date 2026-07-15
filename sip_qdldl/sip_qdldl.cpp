@@ -128,7 +128,8 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
           if (singleton_inequality_elimination_active_) {
             lhs.data[k] += schur_diagonal[i];
           }
-          lhs.data[k] += r1 + factorization_regularization;
+          lhs.data[k] +=
+              scale_primal_regularization(i, r1 + factorization_regularization);
           added_r1_term = true;
         }
         ++k;
@@ -137,7 +138,7 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
     if (!added_r1_term) {
       lhs.ind[k] = i;
       lhs.data[k] =
-          r1 + factorization_regularization +
+          scale_primal_regularization(i, r1 + factorization_regularization) +
           (singleton_inequality_elimination_active_ ? schur_diagonal[i] : 0.0);
       ++k;
     }
@@ -350,7 +351,7 @@ void CallbackProvider::add_Kx_to_y(const double *w, const double r1,
   const int y_dim = get_y_dim();
   const int z_dim = get_z_dim();
   for (int i = 0; i < x_dim; ++i) {
-    y_x[i] += r1 * x_x[i];
+    y_x[i] += scale_primal_regularization(i, r1) * x_x[i];
   }
   for (int i = 0; i < y_dim; ++i) {
     y_y[i] -= r2[i] * x_y[i];
@@ -380,6 +381,13 @@ void CallbackProvider::add_Gx_to_y(const double *x, double *y) {
 
 void CallbackProvider::add_GTx_to_y(const double *x, double *y) {
   add_ATx_to_y(mco_.jacobian_g, x, y);
+}
+
+double CallbackProvider::scale_primal_regularization(const int index,
+                                                     const double value) const {
+  return settings_.primal_regularization_scaling == nullptr
+             ? value
+             : settings_.primal_regularization_scaling[index] * value;
 }
 
 void QDLDLWorkspace::reserve(int kkt_dim, int kkt_L_nnz) {
