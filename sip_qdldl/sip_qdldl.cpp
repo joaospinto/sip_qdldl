@@ -10,23 +10,6 @@ namespace sip_qdldl {
 
 namespace {
 
-void add_transposed_Ax_to_y_compensated(const ConstSparseMatrix &a,
-                                        const double *x, double *y) {
-  assert(a.is_transposed);
-  for (int row = 0; row < a.cols; ++row) {
-    double sum = y[row];
-    double correction = 0.0;
-    for (int index = a.indptr[row]; index < a.indptr[row + 1]; ++index) {
-      const double term = a.data[index] * x[a.ind[index]];
-      const double next = sum + term;
-      correction += std::abs(sum) >= std::abs(term) ? (sum - next) + term
-                                                    : (term - next) + sum;
-      sum = next;
-    }
-    y[row] = sum + correction;
-  }
-}
-
 auto is_singleton_inequality(const ModelCallbackOutput &model, const int index)
     -> bool {
   return model.jacobian_g.indptr[index + 1] ==
@@ -369,7 +352,7 @@ void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Gx_to_y(const double *x, double *y) {
-  add_transposed_Ax_to_y_compensated(mco_.jacobian_g, x, y);
+  add_Ax_to_y(mco_.jacobian_g, x, y);
 }
 
 void CallbackProvider::add_GTx_to_y(const double *x, double *y) {
