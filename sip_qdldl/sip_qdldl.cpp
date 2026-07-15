@@ -213,6 +213,13 @@ bool CallbackProvider::factor(const double *w, const double r1,
       workspace_.qdldl_workspace.fwork);
 
   if (num_pos_D_entries != get_x_dim()) {
+    const auto count_nonfinite = [](const double *values, const int size) {
+      int count = 0;
+      for (int i = 0; i < size; ++i) {
+        count += !std::isfinite(values[i]);
+      }
+      return count;
+    };
     double min_abs_nonzero = std::numeric_limits<double>::infinity();
     double max_abs = 0.0;
     int zero_count = 0;
@@ -235,10 +242,22 @@ bool CallbackProvider::factor(const double *w, const double r1,
         stderr,
         "QDLDL_FACTOR_FAILURE x=%d y=%d z=%d positive=%d r1=%.17g "
         "factor_regularization=%.17g min_abs_nonzero=%.17g max_abs=%.17g "
-        "zeros=%d nonfinite=%d\n",
+        "zeros=%d nonfinite=%d nonfinite_h=%d nonfinite_c=%d "
+        "nonfinite_g=%d nonfinite_w=%d nonfinite_r2=%d nonfinite_r3=%d "
+        "nonfinite_schur=%d\n",
         get_x_dim(), get_y_dim(), get_z_dim(), num_pos_D_entries, r1,
         factorization_regularization, min_abs_nonzero, max_abs, zero_count,
-        nonfinite_count);
+        nonfinite_count,
+        count_nonfinite(mco_.upper_hessian_lagrangian.data,
+                        mco_.upper_hessian_lagrangian
+                            .indptr[mco_.upper_hessian_lagrangian.cols]),
+        count_nonfinite(mco_.jacobian_c.data,
+                        mco_.jacobian_c.indptr[mco_.jacobian_c.cols]),
+        count_nonfinite(mco_.jacobian_g.data,
+                        mco_.jacobian_g.indptr[mco_.jacobian_g.cols]),
+        count_nonfinite(w, get_z_dim()), count_nonfinite(r2, get_y_dim()),
+        count_nonfinite(r3, get_z_dim()),
+        count_nonfinite(workspace_.singleton_schur_workspace, get_x_dim()));
   }
   return num_pos_D_entries >= 0 && num_pos_D_entries == get_x_dim();
 }
