@@ -10,9 +10,13 @@ namespace sip_qdldl {
 
 namespace {
 
-void add_transposed_Ax_to_y_compensated(const ConstSparseMatrix &a,
-                                        const double *x, double *y) {
+void add_constraint_product(const ConstSparseMatrix &a, const double *x,
+                            double *y, const bool compensate) {
   assert(a.is_transposed);
+  if (!compensate) {
+    add_Ax_to_y(a, x, y);
+    return;
+  }
   for (int row = 0; row < a.cols; ++row) {
     double sum = y[row];
     double correction = 0.0;
@@ -361,7 +365,8 @@ void CallbackProvider::add_Hx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Cx_to_y(const double *x, double *y) {
-  add_transposed_Ax_to_y_compensated(mco_.jacobian_c, x, y);
+  add_constraint_product(mco_.jacobian_c, x, y,
+                         settings_.compensate_constraint_products);
 }
 
 void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
@@ -369,7 +374,8 @@ void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Gx_to_y(const double *x, double *y) {
-  add_transposed_Ax_to_y_compensated(mco_.jacobian_g, x, y);
+  add_constraint_product(mco_.jacobian_g, x, y,
+                         settings_.compensate_constraint_products);
 }
 
 void CallbackProvider::add_GTx_to_y(const double *x, double *y) {

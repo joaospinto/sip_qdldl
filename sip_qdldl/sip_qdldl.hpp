@@ -9,6 +9,8 @@ namespace sip_qdldl {
 struct Settings {
   // Whether to apply a permutation to the KKT system to reduce fill-in.
   bool permute_kkt_system = false;
+  // Whether to use compensated summation for constraint products.
+  bool compensate_constraint_products = false;
   // A permutation for reducing fill-in in the KKT system.
   const int *kkt_pinv{nullptr};
   // Optional per-inequality indicators for constant, structurally singleton

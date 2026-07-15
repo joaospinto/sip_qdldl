@@ -358,7 +358,9 @@ void check_compensated_constraint_product() {
   jacobian_c.data[2] = -1e16;
 
   sip_qdldl::Workspace workspace;
-  const sip_qdldl::Settings settings{};
+  const sip_qdldl::Settings settings{
+      .compensate_constraint_products = true,
+  };
   sip_qdldl::CallbackProvider provider(settings, model, workspace);
 
   constexpr std::array x{1.0, 1.0, 1.0};
