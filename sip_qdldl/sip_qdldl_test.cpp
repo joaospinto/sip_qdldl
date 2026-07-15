@@ -13,7 +13,7 @@ constexpr int x_dim = 2;
 constexpr int y_dim = 1;
 constexpr int z_dim = 1;
 constexpr int kkt_dim = x_dim + y_dim + z_dim;
-constexpr int kkt_nnz = 7;
+constexpr int kkt_nnz = 8;
 constexpr int kkt_l_nnz = 6;
 
 void require(bool condition, const char *message) {
@@ -23,7 +23,7 @@ void require(bool condition, const char *message) {
 }
 
 void initialize_model(sip_qdldl::ModelCallbackOutput &model) {
-  model.reserve(x_dim, z_dim, y_dim, 2, 1, 1, true, true);
+  model.reserve(x_dim, z_dim, y_dim, 2, 2, 1, true, true);
 
   auto &hessian = model.upper_hessian_lagrangian;
   hessian.rows = x_dim;
@@ -42,9 +42,11 @@ void initialize_model(sip_qdldl::ModelCallbackOutput &model) {
   jacobian_c.cols = y_dim;
   jacobian_c.is_transposed = true;
   jacobian_c.indptr[0] = 0;
-  jacobian_c.indptr[1] = 1;
+  jacobian_c.indptr[1] = 2;
   jacobian_c.ind[0] = 0;
+  jacobian_c.ind[1] = 1;
   jacobian_c.data[0] = 2.0;
+  jacobian_c.data[1] = -1.0;
 
   auto &jacobian_g = model.jacobian_g;
   jacobian_g.rows = x_dim;
@@ -58,8 +60,11 @@ void initialize_model(sip_qdldl::ModelCallbackOutput &model) {
 
 void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
                             const double r1, const double r2, const double r3,
-                            const double w, const char *factorization_error) {
-  require(provider.factor(&w, r1, &r2, &r3), factorization_error);
+                            const double w,
+                            const double factorization_regularization,
+                            const char *factorization_error) {
+  require(provider.factor(&w, r1, &r2, &r3, factorization_regularization),
+          factorization_error);
 
   const std::array rhs{1.0, -2.0, 3.0, -4.0};
   std::array<double, kkt_dim> solution{};
@@ -71,7 +76,13 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
   provider.add_Kx_to_y(&w, r1, &r2, &r3, solution.data(),
                        solution.data() + x_dim, solution.data() + x_dim + y_dim,
                        result_x.data(), result_y.data(), result_z.data());
-
+  for (int i = 0; i < x_dim; ++i) {
+    result_x[i] += factorization_regularization * solution[i];
+  }
+  for (int i = 0; i < y_dim; ++i) {
+    result_y[i] -= factorization_regularization * solution[x_dim + i];
+  }
+  result_z[0] -= factorization_regularization * solution[x_dim + y_dim];
   const std::array result{result_x[0], result_x[1], result_y[0], result_z[0]};
   for (int i = 0; i < kkt_dim; ++i) {
     require(std::fabs(result[i] - rhs[i]) < 1e-9,
@@ -103,7 +114,7 @@ void run_case(bool permuted, bool use_mem_assign) {
 
   // The first factorization establishes the symbolic structure, including a
   // regularization diagonal missing from the supplied Hessian pattern.
-  check_factor_and_solve(provider, 1.0, 0.5, 0.75, 1.25,
+  check_factor_and_solve(provider, 1.0, 0.5, 0.75, 1.25, 0.0,
                          permuted ? "initial permuted factorization failed"
                                   : "initial unpermuted factorization failed");
 
@@ -113,7 +124,7 @@ void run_case(bool permuted, bool use_mem_assign) {
   model.upper_hessian_lagrangian.data[1] = 0.0;
   model.jacobian_c.data[0] = 0.5;
   model.jacobian_g.data[0] = 4.0;
-  check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25,
+  check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25, 0.125,
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
 
@@ -170,6 +181,195 @@ void check_odd_dimension_memory_alignment() {
           "nested QDLDL Lx is misaligned");
 }
 
+void check_retained_inequality_row() {
+  constexpr int retained_x_dim = 2;
+  constexpr int retained_z_dim = 1;
+  constexpr int retained_kkt_dim = retained_x_dim + retained_z_dim;
+  constexpr int retained_kkt_nnz = 5;
+  constexpr int retained_kkt_l_nnz = 3;
+
+  sip_qdldl::ModelCallbackOutput model;
+  model.reserve(retained_x_dim, retained_z_dim, 0, 2, 0, 2, true, true);
+
+  auto &hessian = model.upper_hessian_lagrangian;
+  hessian.rows = retained_x_dim;
+  hessian.cols = retained_x_dim;
+  hessian.is_transposed = false;
+  hessian.indptr[0] = 0;
+  hessian.indptr[1] = 1;
+  hessian.indptr[2] = 2;
+  hessian.ind[0] = 0;
+  hessian.ind[1] = 1;
+  hessian.data[0] = 4.0;
+  hessian.data[1] = 5.0;
+
+  auto &jacobian_c = model.jacobian_c;
+  jacobian_c.rows = retained_x_dim;
+  jacobian_c.cols = 0;
+  jacobian_c.is_transposed = true;
+  jacobian_c.indptr[0] = 0;
+
+  auto &jacobian_g = model.jacobian_g;
+  jacobian_g.rows = retained_x_dim;
+  jacobian_g.cols = retained_z_dim;
+  jacobian_g.is_transposed = true;
+  jacobian_g.indptr[0] = 0;
+  jacobian_g.indptr[1] = 2;
+  jacobian_g.ind[0] = 0;
+  jacobian_g.ind[1] = 1;
+  jacobian_g.data[0] = 1.0;
+  jacobian_g.data[1] = 2.0;
+
+  sip_qdldl::Workspace workspace;
+  workspace.reserve(retained_kkt_dim, retained_kkt_nnz, retained_kkt_l_nnz);
+  constexpr std::uint8_t invalid_selection = 1;
+  const sip_qdldl::Settings invalid_settings{
+      .constant_singleton_inequalities = &invalid_selection,
+  };
+  sip_qdldl::CallbackProvider invalid_provider(invalid_settings, model,
+                                               workspace);
+  constexpr double w = 1.25;
+  constexpr double r1 = 0.2;
+  constexpr double r3 = 0.3;
+  constexpr double factorization_regularization = 0.125;
+  require(!invalid_provider.factor(&w, r1, nullptr, &r3,
+                                   factorization_regularization),
+          "selected non-singleton inequality was accepted");
+
+  const sip_qdldl::Settings settings;
+  sip_qdldl::CallbackProvider provider(settings, model, workspace);
+
+  require(provider.factor(&w, r1, nullptr, &r3, factorization_regularization),
+          "retained inequality factorization failed");
+
+  const std::array rhs{1.0, -2.0, 3.0};
+  std::array<double, retained_kkt_dim> solution{};
+  provider.solve(rhs.data(), solution.data());
+
+  std::array<double, retained_x_dim> result_x{};
+  std::array<double, retained_z_dim> result_z{};
+  provider.add_Kx_to_y(&w, r1, nullptr, &r3, solution.data(), nullptr,
+                       solution.data() + retained_x_dim, result_x.data(),
+                       nullptr, result_z.data());
+  for (int i = 0; i < retained_x_dim; ++i) {
+    result_x[i] += factorization_regularization * solution[i];
+  }
+  result_z[0] -= factorization_regularization * solution[retained_x_dim];
+  require(std::fabs(result_x[0] - rhs[0]) < 1e-9,
+          "retained inequality solve has an inaccurate first primal row");
+  require(std::fabs(result_x[1] - rhs[1]) < 1e-9,
+          "retained inequality solve has an inaccurate second primal row");
+  require(std::fabs(result_z[0] - rhs[2]) < 1e-9,
+          "retained inequality solve has an inaccurate inequality row");
+
+  workspace.free();
+  model.free();
+}
+
+void check_eliminated_inequality_row() {
+  constexpr int local_x_dim = 1;
+  constexpr int local_z_dim = 1;
+  constexpr int local_kkt_dim = local_x_dim + local_z_dim;
+
+  sip_qdldl::ModelCallbackOutput model;
+  model.reserve(local_x_dim, local_z_dim, 0, 1, 0, 1, true, true);
+
+  auto &hessian = model.upper_hessian_lagrangian;
+  hessian.rows = local_x_dim;
+  hessian.cols = local_x_dim;
+  hessian.is_transposed = false;
+  hessian.indptr[0] = 0;
+  hessian.indptr[1] = 1;
+  hessian.ind[0] = 0;
+  hessian.data[0] = 4.0;
+
+  auto &jacobian_c = model.jacobian_c;
+  jacobian_c.rows = local_x_dim;
+  jacobian_c.cols = 0;
+  jacobian_c.is_transposed = true;
+  jacobian_c.indptr[0] = 0;
+
+  auto &jacobian_g = model.jacobian_g;
+  jacobian_g.rows = local_x_dim;
+  jacobian_g.cols = local_z_dim;
+  jacobian_g.is_transposed = true;
+  jacobian_g.indptr[0] = 0;
+  jacobian_g.indptr[1] = 1;
+  jacobian_g.ind[0] = 0;
+  jacobian_g.data[0] = 3.0;
+
+  sip_qdldl::Workspace workspace;
+  workspace.reserve(local_kkt_dim, 3, 1);
+  constexpr std::uint8_t selection = 1;
+  const sip_qdldl::Settings settings{
+      .constant_singleton_inequalities = &selection,
+  };
+  sip_qdldl::CallbackProvider provider(settings, model, workspace);
+
+  constexpr double w = 1.25;
+  constexpr double r1 = 0.2;
+  constexpr double r3 = 0.3;
+  constexpr double factorization_regularization = 0.125;
+  require(provider.factor(&w, r1, nullptr, &r3, factorization_regularization),
+          "eliminated inequality factorization failed");
+
+  constexpr std::array rhs{1.0, 3.0};
+  std::array<double, local_kkt_dim> solution{};
+  provider.solve(rhs.data(), solution.data());
+
+  std::array<double, local_x_dim> result_x{};
+  std::array<double, local_z_dim> result_z{};
+  provider.add_Kx_to_y(&w, r1, nullptr, &r3, solution.data(), nullptr,
+                       solution.data() + local_x_dim, result_x.data(), nullptr,
+                       result_z.data());
+  result_x[0] += factorization_regularization * solution[0];
+  require(std::fabs(result_x[0] - rhs[0]) < 1e-9,
+          "eliminated inequality solve has an inaccurate primal row");
+  require(std::fabs(result_z[0] - rhs[1]) < 1e-9,
+          "eliminated inequality solve has an inaccurate inequality row");
+
+  constexpr double invalid_w = -r3;
+  require(!provider.factor(&invalid_w, r1, nullptr, &r3,
+                           factorization_regularization),
+          "invalid eliminated inequality diagonal was accepted");
+
+  workspace.free();
+  model.free();
+}
+
+void check_compensated_constraint_product() {
+  constexpr int local_x_dim = 3;
+  constexpr int local_y_dim = 1;
+
+  sip_qdldl::ModelCallbackOutput model;
+  model.reserve(local_x_dim, 0, local_y_dim, 0, 3, 0, true, true);
+
+  auto &jacobian_c = model.jacobian_c;
+  jacobian_c.rows = local_x_dim;
+  jacobian_c.cols = local_y_dim;
+  jacobian_c.is_transposed = true;
+  jacobian_c.indptr[0] = 0;
+  jacobian_c.indptr[1] = 3;
+  jacobian_c.ind[0] = 0;
+  jacobian_c.ind[1] = 1;
+  jacobian_c.ind[2] = 2;
+  jacobian_c.data[0] = 1e16;
+  jacobian_c.data[1] = 1.0;
+  jacobian_c.data[2] = -1e16;
+
+  sip_qdldl::Workspace workspace;
+  const sip_qdldl::Settings settings{};
+  sip_qdldl::CallbackProvider provider(settings, model, workspace);
+
+  constexpr std::array x{1.0, 1.0, 1.0};
+  std::array<double, local_y_dim> result{};
+  provider.add_Cx_to_y(x.data(), result.data());
+  require(result[0] == 1.0,
+          "constraint product lost a representable cancellation residual");
+
+  model.free();
+}
+
 } // namespace
 
 int main() {
@@ -179,6 +379,9 @@ int main() {
     run_case(false, true);
     run_case(true, true);
     check_odd_dimension_memory_alignment();
+    check_retained_inequality_row();
+    check_eliminated_inequality_row();
+    check_compensated_constraint_product();
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;

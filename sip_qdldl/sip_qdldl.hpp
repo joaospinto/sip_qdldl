@@ -2,6 +2,8 @@
 
 #include "sparse.hpp"
 
+#include <cstdint>
+
 namespace sip_qdldl {
 
 struct Settings {
@@ -9,6 +11,9 @@ struct Settings {
   bool permute_kkt_system = false;
   // A permutation for reducing fill-in in the KKT system.
   const int *kkt_pinv{nullptr};
+  // Optional per-inequality indicators for constant, structurally singleton
+  // rows. Marked rows are eliminated exactly before factorization.
+  const std::uint8_t *constant_singleton_inequalities{nullptr};
 };
 
 struct QDLDLWorkspace {
@@ -162,8 +167,10 @@ public:
   CallbackProvider(const Settings &settings, ModelCallbackOutput &mco,
                    Workspace &workspace);
 
+  // factorization_regularization stabilizes the factor without changing the
+  // KKT system represented by add_Kx_to_y.
   bool factor(const double *w, const double r1, const double *r2,
-              const double *r3);
+              const double *r3, double factorization_regularization);
   void solve(const double *b, double *v);
   void add_Kx_to_y(const double *w, const double r1, const double *r2,
                    const double *r3, const double *x_x, const double *x_y,
@@ -181,8 +188,8 @@ private:
   //       [     G             0       -W - diag(r3) ]]
   // Note that W is a diagonal matrix, r1 is a non-negative scalar, r2 has
   // length y_dim, and r3 has length z_dim.
-  void build_lhs(const double *w, const double r1, const double *r2,
-                 const double *r3);
+  bool build_lhs(const double *w, const double r1, const double *r2,
+                 const double *r3, double factorization_regularization);
 
   int get_x_dim() const;
   int get_y_dim() const;
@@ -193,6 +200,7 @@ private:
   ModelCallbackOutput &mco_;
   Workspace &workspace_;
   bool symbolic_factorization_initialized_ = false;
+  bool singleton_inequality_elimination_active_ = false;
 };
 
 } // namespace sip_qdldl

@@ -2,10 +2,44 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 
 #include <qdldl.h>
 
 namespace sip_qdldl {
+
+namespace {
+
+void add_transposed_Ax_to_y_compensated(const ConstSparseMatrix &a,
+                                        const double *x, double *y) {
+  assert(a.is_transposed);
+  for (int row = 0; row < a.cols; ++row) {
+    double sum = y[row];
+    double correction = 0.0;
+    for (int index = a.indptr[row]; index < a.indptr[row + 1]; ++index) {
+      const double term = a.data[index] * x[a.ind[index]];
+      const double next = sum + term;
+      correction += std::abs(sum) >= std::abs(term) ? (sum - next) + term
+                                                    : (term - next) + sum;
+      sum = next;
+    }
+    y[row] = sum + correction;
+  }
+}
+
+auto is_singleton_inequality(const ModelCallbackOutput &model, const int index)
+    -> bool {
+  return model.jacobian_g.indptr[index + 1] ==
+         model.jacobian_g.indptr[index] + 1;
+}
+
+auto eliminate_singleton_inequality(const Settings &settings, const int index)
+    -> bool {
+  return settings.constant_singleton_inequalities != nullptr &&
+         settings.constant_singleton_inequalities[index] != 0;
+}
+
+} // namespace
 
 CallbackProvider::CallbackProvider(const Settings &settings,
                                    ModelCallbackOutput &mco,
@@ -27,15 +61,45 @@ int CallbackProvider::get_kkt_dim() const {
   return get_x_dim() + get_y_dim() + get_z_dim();
 }
 
-void CallbackProvider::build_lhs(const double *w, const double r1,
-                                 const double *r2, const double *r3) {
+bool CallbackProvider::build_lhs(const double *w, const double r1,
+                                 const double *r2, const double *r3,
+                                 const double factorization_regularization) {
   // This function builds the following matrix in CSC format:
-  // [ H + r1 I     C.T          G.T    ]
-  // [    0       -diag(r2)       0     ]
-  // [    0           0      -W - diag(r3) ]
+  // [ H + (r1 + e) I       C.T              G.T         ]
+  // [        0         -diag(r2 + e)          0          ]
+  // [        0               0        -W - diag(r3 + e) ]
+  // where e is factorization_regularization. Selected constant singleton
+  // inequalities instead use their target W + r3 diagonal in an exact primal
+  // Schur complement. Their decoupled factor pivots are normalized to avoid
+  // carrying irrelevant scaling into QDLDL while preserving negative inertia.
   const int x_dim = get_x_dim();
   const int y_dim = get_y_dim();
   const int z_dim = get_z_dim();
+
+  singleton_inequality_elimination_active_ = false;
+  double *schur_diagonal = workspace_.qdldl_workspace.fwork;
+  if (settings_.constant_singleton_inequalities != nullptr) {
+    std::fill_n(schur_diagonal, x_dim, 0.0);
+    for (int z_index = 0; z_index < z_dim; ++z_index) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
+        continue;
+      }
+      if (!is_singleton_inequality(mco_, z_index)) {
+        return false;
+      }
+      singleton_inequality_elimination_active_ = true;
+      const int jacobian_index = mco_.jacobian_g.indptr[z_index];
+      const int x_index = mco_.jacobian_g.ind[jacobian_index];
+      const double coefficient = mco_.jacobian_g.data[jacobian_index];
+      const double diagonal = w[z_index] + r3[z_index];
+      const double schur_term = coefficient * coefficient / diagonal;
+      if (!std::isfinite(coefficient) || !std::isfinite(diagonal) ||
+          diagonal <= 0.0 || !std::isfinite(schur_term)) {
+        return false;
+      }
+      schur_diagonal[x_index] += schur_term;
+    }
+  }
 
   SparseMatrix &lhs = workspace_.kkt_workspace.lhs;
 
@@ -57,7 +121,10 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
         lhs.ind[k] = mco_.upper_hessian_lagrangian.ind[l];
         lhs.data[k] = mco_.upper_hessian_lagrangian.data[l];
         if (i == mco_.upper_hessian_lagrangian.ind[l]) {
-          lhs.data[k] += r1;
+          if (singleton_inequality_elimination_active_) {
+            lhs.data[k] += schur_diagonal[i];
+          }
+          lhs.data[k] += r1 + factorization_regularization;
           added_r1_term = true;
         }
         ++k;
@@ -65,7 +132,9 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
     }
     if (!added_r1_term) {
       lhs.ind[k] = i;
-      lhs.data[k] = r1;
+      lhs.data[k] =
+          r1 + factorization_regularization +
+          (singleton_inequality_elimination_active_ ? schur_diagonal[i] : 0.0);
       ++k;
     }
     lhs.indptr[i + 1] = k;
@@ -84,33 +153,44 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
     // Fill -r2 column.
     const int row = x_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = -r2[i];
+    lhs.data[k] = -(r2[i] + factorization_regularization);
     ++k;
     lhs.indptr[row + 1] = k;
   }
 
   // Fill the third block-column (G.T and -W - r3 I).
   for (int i = 0; i < z_dim; ++i) {
+    const bool eliminate_singleton =
+        eliminate_singleton_inequality(settings_, i);
     // Fill G.T column.
     // NOTE: assumes that mco_.jacobian_g.is_transposed == true.
     for (int j = mco_.jacobian_g.indptr[i]; j < mco_.jacobian_g.indptr[i + 1];
          ++j) {
       lhs.ind[k] = mco_.jacobian_g.ind[j];
-      lhs.data[k] = mco_.jacobian_g.data[j];
+      lhs.data[k] =
+          singleton_inequality_elimination_active_ && eliminate_singleton
+              ? 0.0
+              : mco_.jacobian_g.data[j];
       ++k;
     }
     // Fill -W - r3 column.
     const int row = x_dim + y_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = -w[i] - r3[i];
+    lhs.data[k] = eliminate_singleton
+                      ? -w[i] - r3[i]
+                      : -w[i] - r3[i] - factorization_regularization;
     ++k;
     lhs.indptr[row + 1] = k;
   }
+  return true;
 }
 
 bool CallbackProvider::factor(const double *w, const double r1,
-                              const double *r2, const double *r3) {
-  build_lhs(w, r1, r2, r3);
+                              const double *r2, const double *r3,
+                              const double factorization_regularization) {
+  if (!build_lhs(w, r1, r2, r3, factorization_regularization)) {
+    return false;
+  }
 
   if (settings_.permute_kkt_system) {
     assert(settings_.kkt_pinv != nullptr);
@@ -130,9 +210,9 @@ bool CallbackProvider::factor(const double *w, const double r1,
     }
   }
 
-  const auto &lhs = settings_.permute_kkt_system
-                        ? workspace_.kkt_workspace.permuted_lhs
-                        : workspace_.kkt_workspace.lhs;
+  auto &lhs = settings_.permute_kkt_system
+                  ? workspace_.kkt_workspace.permuted_lhs
+                  : workspace_.kkt_workspace.lhs;
 
   const int kkt_dim = get_kkt_dim();
 
@@ -146,6 +226,23 @@ bool CallbackProvider::factor(const double *w, const double r1,
     symbolic_factorization_initialized_ = true;
   }
 
+  if (singleton_inequality_elimination_active_) {
+    const int z_offset = get_x_dim() + get_y_dim();
+    const auto &unpermuted_lhs = workspace_.kkt_workspace.lhs;
+    for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
+        continue;
+      }
+      const int unpermuted_diagonal_index =
+          unpermuted_lhs.indptr[z_offset + z_index + 1] - 1;
+      const int diagonal_index =
+          settings_.permute_kkt_system
+              ? workspace_.permuted_lhs_data_indices[unpermuted_diagonal_index]
+              : unpermuted_diagonal_index;
+      lhs.data[diagonal_index] = -1.0;
+    }
+  }
+
   const int num_pos_D_entries = QDLDL_factor(
       kkt_dim, lhs.indptr, lhs.ind, lhs.data, workspace_.qdldl_workspace.Lp,
       workspace_.qdldl_workspace.Li, workspace_.qdldl_workspace.Lx,
@@ -153,6 +250,18 @@ bool CallbackProvider::factor(const double *w, const double r1,
       workspace_.qdldl_workspace.Lnz, workspace_.qdldl_workspace.etree,
       workspace_.qdldl_workspace.bwork, workspace_.qdldl_workspace.iwork,
       workspace_.qdldl_workspace.fwork);
+
+  if (singleton_inequality_elimination_active_ &&
+      !settings_.permute_kkt_system) {
+    const int z_offset = get_x_dim() + get_y_dim();
+    for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
+        continue;
+      }
+      const int diagonal_index = lhs.indptr[z_offset + z_index + 1] - 1;
+      lhs.data[diagonal_index] = -w[z_index] - r3[z_index];
+    }
+  }
 
   if (num_pos_D_entries < 0) {
     return false;
@@ -162,6 +271,7 @@ bool CallbackProvider::factor(const double *w, const double r1,
 
 void CallbackProvider::solve(const double *b, double *v) {
   const int kkt_dim = get_kkt_dim();
+  const int z_offset = get_x_dim() + get_y_dim();
 
   double *solution =
       settings_.permute_kkt_system ? workspace_.qdldl_workspace.x : v;
@@ -171,7 +281,30 @@ void CallbackProvider::solve(const double *b, double *v) {
       solution[settings_.kkt_pinv[i]] = b[i];
     }
   } else {
-    std::copy(b, b + kkt_dim, solution);
+    std::copy_n(b, kkt_dim, solution);
+  }
+
+  const SparseMatrix &lhs = workspace_.kkt_workspace.lhs;
+  double *eliminated_rhs_over_diagonal = workspace_.qdldl_workspace.fwork;
+  if (singleton_inequality_elimination_active_) {
+    for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
+        continue;
+      }
+      const int jacobian_index = mco_.jacobian_g.indptr[z_index];
+      const int x_index = mco_.jacobian_g.ind[jacobian_index];
+      const double coefficient = mco_.jacobian_g.data[jacobian_index];
+      const int z_row = z_offset + z_index;
+      const double diagonal = -lhs.data[lhs.indptr[z_row + 1] - 1];
+      const int solution_x_index =
+          settings_.permute_kkt_system ? settings_.kkt_pinv[x_index] : x_index;
+      const int solution_z_index =
+          settings_.permute_kkt_system ? settings_.kkt_pinv[z_row] : z_row;
+      eliminated_rhs_over_diagonal[z_index] = b[z_row] / diagonal;
+      solution[solution_x_index] +=
+          coefficient * eliminated_rhs_over_diagonal[z_index];
+      solution[solution_z_index] = 0.0;
+    }
   }
 
   QDLDL_solve(kkt_dim, workspace_.qdldl_workspace.Lp,
@@ -181,6 +314,20 @@ void CallbackProvider::solve(const double *b, double *v) {
   if (settings_.permute_kkt_system) {
     for (int i = 0; i < kkt_dim; ++i) {
       v[i] = workspace_.qdldl_workspace.x[settings_.kkt_pinv[i]];
+    }
+  }
+  if (singleton_inequality_elimination_active_) {
+    for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
+        continue;
+      }
+      const int jacobian_index = mco_.jacobian_g.indptr[z_index];
+      const int x_index = mco_.jacobian_g.ind[jacobian_index];
+      const double coefficient = mco_.jacobian_g.data[jacobian_index];
+      const int z_row = z_offset + z_index;
+      const double diagonal = -lhs.data[lhs.indptr[z_row + 1] - 1];
+      v[z_row] = coefficient * v[x_index] / diagonal -
+                 eliminated_rhs_over_diagonal[z_index];
     }
   }
 }
@@ -214,7 +361,7 @@ void CallbackProvider::add_Hx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Cx_to_y(const double *x, double *y) {
-  add_Ax_to_y(mco_.jacobian_c, x, y);
+  add_transposed_Ax_to_y_compensated(mco_.jacobian_c, x, y);
 }
 
 void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
@@ -222,7 +369,7 @@ void CallbackProvider::add_CTx_to_y(const double *x, double *y) {
 }
 
 void CallbackProvider::add_Gx_to_y(const double *x, double *y) {
-  add_Ax_to_y(mco_.jacobian_g, x, y);
+  add_transposed_Ax_to_y_compensated(mco_.jacobian_g, x, y);
 }
 
 void CallbackProvider::add_GTx_to_y(const double *x, double *y) {
