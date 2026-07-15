@@ -82,6 +82,7 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
   for (int i = 0; i < y_dim; ++i) {
     result_y[i] -= factorization_regularization * solution[x_dim + i];
   }
+  result_z[0] -= factorization_regularization * solution[x_dim + y_dim];
   const std::array result{result_x[0], result_x[1], result_y[0], result_z[0]};
   for (int i = 0; i < kkt_dim; ++i) {
     require(std::fabs(result[i] - rhs[i]) < 1e-9,
@@ -126,14 +127,6 @@ void run_case(bool permuted, bool use_mem_assign) {
   check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25, 0.125,
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
-
-  // Invalid target diagonals fail instead of changing the symbolic factor
-  // pattern.
-  constexpr double invalid_w = -1.5;
-  constexpr double r2 = 2.0;
-  constexpr double r3 = 1.5;
-  require(!provider.factor(&invalid_w, 0.25, &r2, &r3, 0.0),
-          "invalid singleton factorization succeeded");
 
   if (!use_mem_assign) {
     workspace.free();
@@ -229,13 +222,23 @@ void check_retained_inequality_row() {
 
   sip_qdldl::Workspace workspace;
   workspace.reserve(retained_kkt_dim, retained_kkt_nnz, retained_kkt_l_nnz);
-  const sip_qdldl::Settings settings{};
-  sip_qdldl::CallbackProvider provider(settings, model, workspace);
-
+  constexpr std::uint8_t invalid_selection = 1;
+  const sip_qdldl::Settings invalid_settings{
+      .constant_singleton_inequalities = &invalid_selection,
+  };
+  sip_qdldl::CallbackProvider invalid_provider(invalid_settings, model,
+                                               workspace);
   constexpr double w = 1.25;
   constexpr double r1 = 0.2;
   constexpr double r3 = 0.3;
   constexpr double factorization_regularization = 0.125;
+  require(!invalid_provider.factor(&w, r1, nullptr, &r3,
+                                   factorization_regularization),
+          "selected non-singleton inequality was accepted");
+
+  const sip_qdldl::Settings settings;
+  sip_qdldl::CallbackProvider provider(settings, model, workspace);
+
   require(provider.factor(&w, r1, nullptr, &r3, factorization_regularization),
           "retained inequality factorization failed");
 
@@ -297,7 +300,10 @@ void check_eliminated_inequality_row() {
 
   sip_qdldl::Workspace workspace;
   workspace.reserve(local_kkt_dim, 3, 1);
-  const sip_qdldl::Settings settings;
+  constexpr std::uint8_t selection = 1;
+  const sip_qdldl::Settings settings{
+      .constant_singleton_inequalities = &selection,
+  };
   sip_qdldl::CallbackProvider provider(settings, model, workspace);
 
   constexpr double w = 1.25;
@@ -321,6 +327,11 @@ void check_eliminated_inequality_row() {
           "eliminated inequality solve has an inaccurate primal row");
   require(std::fabs(result_z[0] - rhs[1]) < 1e-9,
           "eliminated inequality solve has an inaccurate inequality row");
+
+  constexpr double invalid_w = -r3;
+  require(!provider.factor(&invalid_w, r1, nullptr, &r3,
+                           factorization_regularization),
+          "invalid eliminated inequality diagonal was accepted");
 
   workspace.free();
   model.free();

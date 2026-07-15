@@ -33,6 +33,12 @@ auto is_singleton_inequality(const ModelCallbackOutput &model, const int index)
          model.jacobian_g.indptr[index] + 1;
 }
 
+auto eliminate_singleton_inequality(const Settings &settings, const int index)
+    -> bool {
+  return settings.constant_singleton_inequalities != nullptr &&
+         settings.constant_singleton_inequalities[index] != 0;
+}
+
 } // namespace
 
 CallbackProvider::CallbackProvider(const Settings &settings,
@@ -62,7 +68,7 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
   // [ H + (r1 + e) I       C.T              G.T         ]
   // [        0         -diag(r2 + e)          0          ]
   // [        0               0        -W - diag(r3 + e) ]
-  // where e is factorization_regularization. Structurally singleton
+  // where e is factorization_regularization. Selected constant singleton
   // inequalities instead use their target W + r3 diagonal in an exact primal
   // Schur complement. Their decoupled factor pivots are normalized to avoid
   // carrying irrelevant scaling into QDLDL while preserving negative inertia.
@@ -74,8 +80,11 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
   double *schur_diagonal = workspace_.qdldl_workspace.fwork;
   std::fill_n(schur_diagonal, x_dim, 0.0);
   for (int z_index = 0; z_index < z_dim; ++z_index) {
-    if (!is_singleton_inequality(mco_, z_index)) {
+    if (!eliminate_singleton_inequality(settings_, z_index)) {
       continue;
+    }
+    if (!is_singleton_inequality(mco_, z_index)) {
+      return false;
     }
     singleton_inequality_elimination_active_ = true;
     const int jacobian_index = mco_.jacobian_g.indptr[z_index];
@@ -149,7 +158,8 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
 
   // Fill the third block-column (G.T and -W - r3 I).
   for (int i = 0; i < z_dim; ++i) {
-    const bool eliminate_singleton = is_singleton_inequality(mco_, i);
+    const bool eliminate_singleton =
+        eliminate_singleton_inequality(settings_, i);
     // Fill G.T column.
     // NOTE: assumes that mco_.jacobian_g.is_transposed == true.
     for (int j = mco_.jacobian_g.indptr[i]; j < mco_.jacobian_g.indptr[i + 1];
@@ -218,7 +228,7 @@ bool CallbackProvider::factor(const double *w, const double r1,
     const int z_offset = get_x_dim() + get_y_dim();
     const auto &unpermuted_lhs = workspace_.kkt_workspace.lhs;
     for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
-      if (!is_singleton_inequality(mco_, z_index)) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
         continue;
       }
       const int unpermuted_diagonal_index =
@@ -243,7 +253,7 @@ bool CallbackProvider::factor(const double *w, const double r1,
       !settings_.permute_kkt_system) {
     const int z_offset = get_x_dim() + get_y_dim();
     for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
-      if (!is_singleton_inequality(mco_, z_index)) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
         continue;
       }
       const int diagonal_index = lhs.indptr[z_offset + z_index + 1] - 1;
@@ -276,7 +286,7 @@ void CallbackProvider::solve(const double *b, double *v) {
   double *eliminated_rhs_over_diagonal = workspace_.qdldl_workspace.fwork;
   if (singleton_inequality_elimination_active_) {
     for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
-      if (!is_singleton_inequality(mco_, z_index)) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
         continue;
       }
       const int jacobian_index = mco_.jacobian_g.indptr[z_index];
@@ -306,7 +316,7 @@ void CallbackProvider::solve(const double *b, double *v) {
   }
   if (singleton_inequality_elimination_active_) {
     for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
-      if (!is_singleton_inequality(mco_, z_index)) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
         continue;
       }
       const int jacobian_index = mco_.jacobian_g.indptr[z_index];

@@ -2,6 +2,8 @@
 
 #include "sparse.hpp"
 
+#include <cstdint>
+
 namespace sip_qdldl {
 
 struct Settings {
@@ -9,6 +11,9 @@ struct Settings {
   bool permute_kkt_system = false;
   // A permutation for reducing fill-in in the KKT system.
   const int *kkt_pinv{nullptr};
+  // Optional per-inequality indicators for constant, structurally singleton
+  // rows. Marked rows are eliminated exactly before factorization.
+  const std::uint8_t *constant_singleton_inequalities{nullptr};
 };
 
 struct QDLDLWorkspace {
