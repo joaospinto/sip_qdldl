@@ -12,11 +12,9 @@ struct Settings {
   // A permutation for reducing fill-in in the KKT system.
   const int *kkt_pinv{nullptr};
   // Optional per-inequality mask selecting constant singleton rows to
-  // eliminate before factorization. Marked rows must remain singleton.
+  // eliminate before factorization when there is no equality block. Marked
+  // rows must remain singleton.
   const std::uint8_t *eliminate_singleton_inequality_rows{nullptr};
-  // Retain the augmented KKT block when its elimination would create a Schur
-  // diagonal larger than this multiple of the corresponding primal-row scale.
-  double maximum_singleton_schur_diagonal_ratio = 1e6;
 };
 
 struct QDLDLWorkspace {

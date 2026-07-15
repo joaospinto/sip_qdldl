@@ -50,10 +50,10 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
   const int y_dim = get_y_dim();
   const int z_dim = get_z_dim();
 
-  const bool eliminate_singletons_requested =
-      settings_.eliminate_singleton_inequality_rows != nullptr;
+  singleton_inequality_elimination_active_ =
+      settings_.eliminate_singleton_inequality_rows != nullptr && y_dim == 0;
   double *schur_diagonal = workspace_.qdldl_workspace.fwork;
-  if (eliminate_singletons_requested) {
+  if (singleton_inequality_elimination_active_) {
     std::fill_n(schur_diagonal, x_dim, 0.0);
     for (int z_index = 0; z_index < z_dim; ++z_index) {
       if (!eliminate_singleton_inequality(settings_, z_index)) {
@@ -73,50 +73,6 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
       }
       schur_diagonal[x_index] += schur_term;
     }
-    double *primal_row_scale = workspace_.qdldl_workspace.x;
-    std::fill_n(primal_row_scale, x_dim, std::fabs(r1));
-    const SparseMatrix &hessian = mco_.upper_hessian_lagrangian;
-    for (int column = 0; column < x_dim; ++column) {
-      for (int index = hessian.indptr[column];
-           index < hessian.indptr[column + 1]; ++index) {
-        const int row = hessian.ind[index];
-        const double entry_scale = std::fabs(hessian.data[index]);
-        primal_row_scale[row] = std::max(primal_row_scale[row], entry_scale);
-        primal_row_scale[column] =
-            std::max(primal_row_scale[column], entry_scale);
-      }
-    }
-    const SparseMatrix &jacobian_c = mco_.jacobian_c;
-    for (int column = 0; column < y_dim; ++column) {
-      for (int index = jacobian_c.indptr[column];
-           index < jacobian_c.indptr[column + 1]; ++index) {
-        const int row = jacobian_c.ind[index];
-        primal_row_scale[row] =
-            std::max(primal_row_scale[row], std::fabs(jacobian_c.data[index]));
-      }
-    }
-    const SparseMatrix &jacobian_g = mco_.jacobian_g;
-    for (int column = 0; column < z_dim; ++column) {
-      for (int index = jacobian_g.indptr[column];
-           index < jacobian_g.indptr[column + 1]; ++index) {
-        const int row = jacobian_g.ind[index];
-        primal_row_scale[row] =
-            std::max(primal_row_scale[row], std::fabs(jacobian_g.data[index]));
-      }
-    }
-    double maximum_schur_diagonal_ratio = 0.0;
-    for (int i = 0; i < x_dim; ++i) {
-      maximum_schur_diagonal_ratio =
-          std::max(maximum_schur_diagonal_ratio,
-                   schur_diagonal[i] / primal_row_scale[i]);
-    }
-    // With no equality block, eliminating all selected bounds removes the
-    // saddle-point structure instead of leaving a mixed Schur/KKT system.
-    singleton_inequality_elimination_active_ =
-        y_dim == 0 || maximum_schur_diagonal_ratio <=
-                          settings_.maximum_singleton_schur_diagonal_ratio;
-  } else {
-    singleton_inequality_elimination_active_ = false;
   }
 
   SparseMatrix &lhs = workspace_.kkt_workspace.lhs;

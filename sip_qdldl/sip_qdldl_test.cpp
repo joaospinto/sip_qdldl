@@ -125,7 +125,6 @@ void run_case(bool permuted, bool use_mem_assign) {
       .permute_kkt_system = permuted,
       .kkt_pinv = permuted ? permutation.data() : nullptr,
       .eliminate_singleton_inequality_rows = eliminate_singletons.data(),
-      .maximum_singleton_schur_diagonal_ratio = 0.0,
   };
   sip_qdldl::CallbackProvider retained_provider(retained_settings, model,
                                                 workspace);
