@@ -63,9 +63,9 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
   // [        0         -diag(r2 + e)          0          ]
   // [        0               0        -W - diag(r3 + e) ]
   // where e is factorization_regularization. Singleton inequality rows are
-  // eliminated exactly from this regularized factor matrix.
-  // Singleton inequality rows are eliminated into the primal block before
-  // this matrix is factored.
+  // eliminated exactly into the primal block. Their decoupled factor pivots
+  // are normalized after assembly to avoid carrying irrelevant scaling into
+  // QDLDL while preserving their negative inertia.
   const int x_dim = get_x_dim();
   const int y_dim = get_y_dim();
   const int z_dim = get_z_dim();
@@ -203,9 +203,9 @@ bool CallbackProvider::factor(const double *w, const double r1,
     }
   }
 
-  const auto &lhs = settings_.permute_kkt_system
-                        ? workspace_.kkt_workspace.permuted_lhs
-                        : workspace_.kkt_workspace.lhs;
+  auto &lhs = settings_.permute_kkt_system
+                  ? workspace_.kkt_workspace.permuted_lhs
+                  : workspace_.kkt_workspace.lhs;
 
   const int kkt_dim = get_kkt_dim();
 
@@ -219,6 +219,23 @@ bool CallbackProvider::factor(const double *w, const double r1,
     symbolic_factorization_initialized_ = true;
   }
 
+  if (singleton_inequality_elimination_active_) {
+    const int z_offset = get_x_dim() + get_y_dim();
+    const auto &unpermuted_lhs = workspace_.kkt_workspace.lhs;
+    for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
+        continue;
+      }
+      const int unpermuted_diagonal_index =
+          unpermuted_lhs.indptr[z_offset + z_index + 1] - 1;
+      const int diagonal_index =
+          settings_.permute_kkt_system
+              ? workspace_.permuted_lhs_data_indices[unpermuted_diagonal_index]
+              : unpermuted_diagonal_index;
+      lhs.data[diagonal_index] = -1.0;
+    }
+  }
+
   const int num_pos_D_entries = QDLDL_factor(
       kkt_dim, lhs.indptr, lhs.ind, lhs.data, workspace_.qdldl_workspace.Lp,
       workspace_.qdldl_workspace.Li, workspace_.qdldl_workspace.Lx,
@@ -226,6 +243,19 @@ bool CallbackProvider::factor(const double *w, const double r1,
       workspace_.qdldl_workspace.Lnz, workspace_.qdldl_workspace.etree,
       workspace_.qdldl_workspace.bwork, workspace_.qdldl_workspace.iwork,
       workspace_.qdldl_workspace.fwork);
+
+  if (singleton_inequality_elimination_active_ &&
+      !settings_.permute_kkt_system) {
+    const int z_offset = get_x_dim() + get_y_dim();
+    for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
+      if (!eliminate_singleton_inequality(settings_, z_index)) {
+        continue;
+      }
+      const int diagonal_index = lhs.indptr[z_offset + z_index + 1] - 1;
+      lhs.data[diagonal_index] =
+          -w[z_index] - r3[z_index] - factorization_regularization;
+    }
+  }
 
   if (num_pos_D_entries < 0) {
     return false;
