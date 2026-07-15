@@ -81,6 +81,9 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
   for (int i = 0; i < y_dim; ++i) {
     result_y[i] -= factorization_regularization * solution[x_dim + i];
   }
+  for (int i = 0; i < z_dim; ++i) {
+    result_z[i] -= factorization_regularization * solution[x_dim + y_dim + i];
+  }
 
   const std::array result{result_x[0], result_x[1], result_y[0], result_z[0]};
   for (int i = 0; i < kkt_dim; ++i) {
@@ -107,9 +110,11 @@ void run_case(bool permuted, bool use_mem_assign) {
   }
 
   constexpr std::array permutation{2, 0, 3, 1};
+  constexpr std::array<std::uint8_t, z_dim> eliminate_singletons{1};
   const sip_qdldl::Settings settings{
       .permute_kkt_system = permuted,
       .kkt_pinv = permuted ? permutation.data() : nullptr,
+      .eliminate_singleton_inequality_rows = eliminate_singletons.data(),
   };
   sip_qdldl::CallbackProvider provider(settings, model, workspace);
 
@@ -129,12 +134,12 @@ void run_case(bool permuted, bool use_mem_assign) {
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
 
-  // A non-positive singleton diagonal cannot be eliminated, so the provider
-  // retains the original coupled KKT row.
-  check_factor_and_solve(
-      provider, 0.25, 2.0, 1.5, -1.5, 0.0,
-      permuted ? "non-eliminated permuted factorization failed"
-               : "non-eliminated unpermuted factorization failed");
+  // Invalid marked rows fail instead of changing the symbolic factor pattern.
+  constexpr double invalid_w = -1.5;
+  constexpr double r2 = 2.0;
+  constexpr double r3 = 1.5;
+  require(!provider.factor(&invalid_w, 0.25, &r2, &r3, 0.0),
+          "invalid marked singleton factorization succeeded");
 
   if (!use_mem_assign) {
     workspace.free();
@@ -266,6 +271,16 @@ void check_regularization_of_retained_inequality_row() {
           "retained inequality solve has an inaccurate second primal row");
   require(std::fabs(result_z[0] - rhs[2]) < 1e-9,
           "retained inequality solve has an inaccurate inequality row");
+
+  constexpr std::array<std::uint8_t, retained_z_dim> eliminate_singletons{1};
+  const sip_qdldl::Settings invalid_settings{
+      .eliminate_singleton_inequality_rows = eliminate_singletons.data(),
+  };
+  sip_qdldl::CallbackProvider invalid_provider(invalid_settings, model,
+                                               workspace);
+  require(!invalid_provider.factor(&w, r1, nullptr, &r3,
+                                   factorization_regularization),
+          "marked non-singleton inequality factorization succeeded");
 
   workspace.free();
   model.free();
