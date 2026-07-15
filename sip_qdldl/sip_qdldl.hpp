@@ -81,21 +81,29 @@ struct Workspace {
   int *permutation_workspace;
   // Maps entries of the unpermuted KKT matrix to the permuted matrix.
   int *permuted_lhs_data_indices;
+  // Scratch storage used to form and solve the singleton Schur complement.
+  double *singleton_schur_workspace;
+  // Stores the singleton coefficients and their target KKT diagonals.
+  double *singleton_coefficients;
+  double *singleton_diagonals;
 
   // To dynamically allocate the required memory.
-  void reserve(int kkt_dim, int kkt_nnz, int kkt_L_nnz);
+  void reserve(int kkt_dim, int z_dim, int kkt_nnz, int kkt_L_nnz);
   void free();
 
   // For using pre-allocated (possibly statically allocated) memory.
-  auto mem_assign(int kkt_dim, int kkt_nnz, int kkt_L_nnz,
+  auto mem_assign(int kkt_dim, int z_dim, int kkt_nnz, int kkt_L_nnz,
                   unsigned char *mem_ptr) -> int;
 
   // For knowing how much memory to pre-allocate.
-  static constexpr auto num_bytes(int kkt_dim, int kkt_nnz, int kkt_L_nnz)
-      -> int {
-    return KKTWorkspace::num_bytes(kkt_dim, kkt_nnz) +
-           QDLDLWorkspace::num_bytes(kkt_dim, kkt_L_nnz) +
-           (kkt_dim + kkt_nnz) * sizeof(int);
+  static constexpr auto num_bytes(int kkt_dim, int z_dim, int kkt_nnz,
+                                  int kkt_L_nnz) -> int {
+    int out = KKTWorkspace::num_bytes(kkt_dim, kkt_nnz) +
+              QDLDLWorkspace::num_bytes(kkt_dim, kkt_L_nnz) +
+              (kkt_dim + kkt_nnz) * sizeof(int);
+    out = align_memory_offset(out, alignof(double));
+    out += (kkt_dim + 2 * z_dim) * sizeof(double);
+    return out;
   }
 };
 
@@ -162,8 +170,10 @@ public:
   CallbackProvider(const Settings &settings, ModelCallbackOutput &mco,
                    Workspace &workspace);
 
+  // factorization_regularization stabilizes the factor without changing the
+  // KKT system represented by add_Kx_to_y.
   bool factor(const double *w, const double r1, const double *r2,
-              const double *r3);
+              const double *r3, double factorization_regularization);
   void solve(const double *b, double *v);
   void add_Kx_to_y(const double *w, const double r1, const double *r2,
                    const double *r3, const double *x_x, const double *x_y,
@@ -182,7 +192,7 @@ private:
   // Note that W is a diagonal matrix, r1 is a non-negative scalar, r2 has
   // length y_dim, and r3 has length z_dim.
   void build_lhs(const double *w, const double r1, const double *r2,
-                 const double *r3);
+                 const double *r3, double factorization_regularization);
 
   int get_x_dim() const;
   int get_y_dim() const;
