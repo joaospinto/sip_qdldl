@@ -69,9 +69,9 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
   // [        0         -diag(r2 + e)          0          ]
   // [        0               0        -W - diag(r3 + e) ]
   // where e is factorization_regularization. Selected constant singleton
-  // inequalities instead use their target W + r3 diagonal in an exact primal
-  // Schur complement. Their decoupled factor pivots are normalized to avoid
-  // carrying irrelevant scaling into QDLDL while preserving negative inertia.
+  // inequalities are eliminated into the primal block. Their decoupled factor
+  // pivots are normalized to avoid carrying irrelevant scaling into QDLDL
+  // while preserving negative inertia.
   const int x_dim = get_x_dim();
   const int y_dim = get_y_dim();
   const int z_dim = get_z_dim();
@@ -91,7 +91,8 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
       const int jacobian_index = mco_.jacobian_g.indptr[z_index];
       const int x_index = mco_.jacobian_g.ind[jacobian_index];
       const double coefficient = mco_.jacobian_g.data[jacobian_index];
-      const double diagonal = w[z_index] + r3[z_index];
+      const double diagonal =
+          w[z_index] + r3[z_index] + factorization_regularization;
       const double schur_term = coefficient * coefficient / diagonal;
       if (!std::isfinite(coefficient) || !std::isfinite(diagonal) ||
           diagonal <= 0.0 || !std::isfinite(schur_term)) {
@@ -176,9 +177,7 @@ bool CallbackProvider::build_lhs(const double *w, const double r1,
     // Fill -W - r3 column.
     const int row = x_dim + y_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = eliminate_singleton
-                      ? -w[i] - r3[i]
-                      : -w[i] - r3[i] - factorization_regularization;
+    lhs.data[k] = -w[i] - r3[i] - factorization_regularization;
     ++k;
     lhs.indptr[row + 1] = k;
   }
@@ -259,7 +258,8 @@ bool CallbackProvider::factor(const double *w, const double r1,
         continue;
       }
       const int diagonal_index = lhs.indptr[z_offset + z_index + 1] - 1;
-      lhs.data[diagonal_index] = -w[z_index] - r3[z_index];
+      lhs.data[diagonal_index] =
+          -w[z_index] - r3[z_index] - factorization_regularization;
     }
   }
 

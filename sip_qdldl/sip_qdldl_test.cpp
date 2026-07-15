@@ -323,12 +323,13 @@ void check_eliminated_inequality_row() {
                        solution.data() + local_x_dim, result_x.data(), nullptr,
                        result_z.data());
   result_x[0] += factorization_regularization * solution[0];
+  result_z[0] -= factorization_regularization * solution[local_x_dim];
   require(std::fabs(result_x[0] - rhs[0]) < 1e-9,
           "eliminated inequality solve has an inaccurate primal row");
   require(std::fabs(result_z[0] - rhs[1]) < 1e-9,
           "eliminated inequality solve has an inaccurate inequality row");
 
-  constexpr double invalid_w = -r3;
+  constexpr double invalid_w = -r3 - factorization_regularization;
   require(!provider.factor(&invalid_w, r1, nullptr, &r3,
                            factorization_regularization),
           "invalid eliminated inequality diagonal was accepted");
