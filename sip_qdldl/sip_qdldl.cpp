@@ -28,7 +28,8 @@ int CallbackProvider::get_kkt_dim() const {
 }
 
 void CallbackProvider::build_lhs(const double *w, const double r1,
-                                 const double *r2, const double *r3) {
+                                 const double *r2, const double *r3,
+                                 const double factorization_regularization) {
   // This function builds the following matrix in CSC format:
   // [ H + r1 I     C.T          G.T    ]
   // [    0       -diag(r2)       0     ]
@@ -57,7 +58,7 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
         lhs.ind[k] = mco_.upper_hessian_lagrangian.ind[l];
         lhs.data[k] = mco_.upper_hessian_lagrangian.data[l];
         if (i == mco_.upper_hessian_lagrangian.ind[l]) {
-          lhs.data[k] += r1;
+          lhs.data[k] += r1 + factorization_regularization;
           added_r1_term = true;
         }
         ++k;
@@ -65,7 +66,7 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
     }
     if (!added_r1_term) {
       lhs.ind[k] = i;
-      lhs.data[k] = r1;
+      lhs.data[k] = r1 + factorization_regularization;
       ++k;
     }
     lhs.indptr[i + 1] = k;
@@ -84,7 +85,7 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
     // Fill -r2 column.
     const int row = x_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = -r2[i];
+    lhs.data[k] = -(r2[i] + factorization_regularization);
     ++k;
     lhs.indptr[row + 1] = k;
   }
@@ -102,15 +103,16 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
     // Fill -W - r3 column.
     const int row = x_dim + y_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = -w[i] - r3[i];
+    lhs.data[k] = -w[i] - r3[i] - factorization_regularization;
     ++k;
     lhs.indptr[row + 1] = k;
   }
 }
 
 bool CallbackProvider::factor(const double *w, const double r1,
-                              const double *r2, const double *r3) {
-  build_lhs(w, r1, r2, r3);
+                              const double *r2, const double *r3,
+                              const double factorization_regularization) {
+  build_lhs(w, r1, r2, r3, factorization_regularization);
 
   if (settings_.permute_kkt_system) {
     assert(settings_.kkt_pinv != nullptr);

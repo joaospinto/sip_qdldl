@@ -58,8 +58,11 @@ void initialize_model(sip_qdldl::ModelCallbackOutput &model) {
 
 void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
                             const double r1, const double r2, const double r3,
-                            const double w, const char *factorization_error) {
-  require(provider.factor(&w, r1, &r2, &r3), factorization_error);
+                            const double w,
+                            const double factorization_regularization,
+                            const char *factorization_error) {
+  require(provider.factor(&w, r1, &r2, &r3, factorization_regularization),
+          factorization_error);
 
   const std::array rhs{1.0, -2.0, 3.0, -4.0};
   std::array<double, kkt_dim> solution{};
@@ -71,6 +74,15 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
   provider.add_Kx_to_y(&w, r1, &r2, &r3, solution.data(),
                        solution.data() + x_dim, solution.data() + x_dim + y_dim,
                        result_x.data(), result_y.data(), result_z.data());
+  for (int i = 0; i < x_dim; ++i) {
+    result_x[i] += factorization_regularization * solution[i];
+  }
+  for (int i = 0; i < y_dim; ++i) {
+    result_y[i] -= factorization_regularization * solution[x_dim + i];
+  }
+  for (int i = 0; i < z_dim; ++i) {
+    result_z[i] -= factorization_regularization * solution[x_dim + y_dim + i];
+  }
 
   const std::array result{result_x[0], result_x[1], result_y[0], result_z[0]};
   for (int i = 0; i < kkt_dim; ++i) {
@@ -103,7 +115,7 @@ void run_case(bool permuted, bool use_mem_assign) {
 
   // The first factorization establishes the symbolic structure, including a
   // regularization diagonal missing from the supplied Hessian pattern.
-  check_factor_and_solve(provider, 1.0, 0.5, 0.75, 1.25,
+  check_factor_and_solve(provider, 1.0, 0.5, 0.75, 1.25, 0.0,
                          permuted ? "initial permuted factorization failed"
                                   : "initial unpermuted factorization failed");
 
@@ -113,9 +125,14 @@ void run_case(bool permuted, bool use_mem_assign) {
   model.upper_hessian_lagrangian.data[1] = 0.0;
   model.jacobian_c.data[0] = 0.5;
   model.jacobian_g.data[0] = 4.0;
-  check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25,
+  check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25, 0.0,
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
+
+  check_factor_and_solve(
+      provider, 0.25, 2.0, 1.5, 0.25, 0.125,
+      permuted ? "factorization-regularized permuted factorization failed"
+               : "factorization-regularized unpermuted factorization failed");
 
   if (!use_mem_assign) {
     workspace.free();
