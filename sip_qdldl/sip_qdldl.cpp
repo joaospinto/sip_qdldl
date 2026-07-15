@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
 
 #include <qdldl.h>
 
@@ -31,12 +32,31 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
                                  const double *r2, const double *r3,
                                  const double factorization_regularization) {
   // This function builds the following matrix in CSC format:
-  // [ H + r1 I     C.T          G.T    ]
-  // [    0       -diag(r2)       0     ]
-  // [    0           0      -W - diag(r3) ]
+  // [ H + (r1 + e) I       C.T              G.T         ]
+  // [        0         -diag(r2 + e)          0          ]
+  // [        0               0        -W - diag(r3 + e) ]
+  // where e is factorization_regularization. Singleton inequality rows are
+  // eliminated into the primal block before this matrix is factored.
   const int x_dim = get_x_dim();
   const int y_dim = get_y_dim();
   const int z_dim = get_z_dim();
+
+  std::fill_n(workspace_.singleton_schur_workspace, x_dim, 0.0);
+  for (int z_index = 0; z_index < z_dim; ++z_index) {
+    const int jacobian_index = mco_.jacobian_g.indptr[z_index];
+    if (mco_.jacobian_g.indptr[z_index + 1] != jacobian_index + 1) {
+      continue;
+    }
+    const int x_index = mco_.jacobian_g.ind[jacobian_index];
+    const double coefficient = mco_.jacobian_g.data[jacobian_index];
+    const double diagonal = w[z_index] + r3[z_index];
+    workspace_.singleton_coefficients[z_index] = coefficient;
+    workspace_.singleton_diagonals[z_index] = diagonal;
+    if (std::isfinite(diagonal) && diagonal > 0.0) {
+      workspace_.singleton_schur_workspace[x_index] +=
+          coefficient * coefficient / diagonal;
+    }
+  }
 
   SparseMatrix &lhs = workspace_.kkt_workspace.lhs;
 
@@ -58,6 +78,7 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
         lhs.ind[k] = mco_.upper_hessian_lagrangian.ind[l];
         lhs.data[k] = mco_.upper_hessian_lagrangian.data[l];
         if (i == mco_.upper_hessian_lagrangian.ind[l]) {
+          lhs.data[k] += workspace_.singleton_schur_workspace[i];
           lhs.data[k] += r1 + factorization_regularization;
           added_r1_term = true;
         }
@@ -66,7 +87,8 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
     }
     if (!added_r1_term) {
       lhs.ind[k] = i;
-      lhs.data[k] = r1 + factorization_regularization;
+      lhs.data[k] = workspace_.singleton_schur_workspace[i];
+      lhs.data[k] += r1 + factorization_regularization;
       ++k;
     }
     lhs.indptr[i + 1] = k;
@@ -92,18 +114,29 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
 
   // Fill the third block-column (G.T and -W - r3 I).
   for (int i = 0; i < z_dim; ++i) {
+    const int jacobian_begin = mco_.jacobian_g.indptr[i];
+    const bool has_singleton_entry =
+        mco_.jacobian_g.indptr[i + 1] == jacobian_begin + 1;
+    const bool eliminate_singleton =
+        has_singleton_entry &&
+        std::isfinite(workspace_.singleton_diagonals[i]) &&
+        workspace_.singleton_diagonals[i] > 0.0;
     // Fill G.T column.
     // NOTE: assumes that mco_.jacobian_g.is_transposed == true.
     for (int j = mco_.jacobian_g.indptr[i]; j < mco_.jacobian_g.indptr[i + 1];
          ++j) {
       lhs.ind[k] = mco_.jacobian_g.ind[j];
-      lhs.data[k] = mco_.jacobian_g.data[j];
+      lhs.data[k] = eliminate_singleton ? 0.0 : mco_.jacobian_g.data[j];
       ++k;
     }
     // Fill -W - r3 column.
     const int row = x_dim + y_dim + i;
     lhs.ind[k] = row;
-    lhs.data[k] = -w[i] - r3[i] - factorization_regularization;
+    if (eliminate_singleton) {
+      lhs.data[k] = -1.0;
+    } else {
+      lhs.data[k] = -w[i] - (r3[i] + factorization_regularization);
+    }
     ++k;
     lhs.indptr[row + 1] = k;
   }
@@ -164,16 +197,34 @@ bool CallbackProvider::factor(const double *w, const double r1,
 
 void CallbackProvider::solve(const double *b, double *v) {
   const int kkt_dim = get_kkt_dim();
+  const int z_offset = get_x_dim() + get_y_dim();
+
+  std::copy_n(b, kkt_dim, workspace_.singleton_schur_workspace);
+  for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
+    const int jacobian_index = mco_.jacobian_g.indptr[z_index];
+    if (mco_.jacobian_g.indptr[z_index + 1] != jacobian_index + 1) {
+      continue;
+    }
+    const double diagonal = workspace_.singleton_diagonals[z_index];
+    if (!std::isfinite(diagonal) || diagonal <= 0.0) {
+      continue;
+    }
+    const int x_index = mco_.jacobian_g.ind[jacobian_index];
+    const double coefficient = workspace_.singleton_coefficients[z_index];
+    workspace_.singleton_schur_workspace[x_index] +=
+        coefficient * b[z_offset + z_index] / diagonal;
+    workspace_.singleton_schur_workspace[z_offset + z_index] = 0.0;
+  }
 
   double *solution =
       settings_.permute_kkt_system ? workspace_.qdldl_workspace.x : v;
 
   if (settings_.permute_kkt_system) {
     for (int i = 0; i < kkt_dim; ++i) {
-      solution[settings_.kkt_pinv[i]] = b[i];
+      solution[settings_.kkt_pinv[i]] = workspace_.singleton_schur_workspace[i];
     }
   } else {
-    std::copy(b, b + kkt_dim, solution);
+    std::copy_n(workspace_.singleton_schur_workspace, kkt_dim, solution);
   }
 
   QDLDL_solve(kkt_dim, workspace_.qdldl_workspace.Lp,
@@ -184,6 +235,20 @@ void CallbackProvider::solve(const double *b, double *v) {
     for (int i = 0; i < kkt_dim; ++i) {
       v[i] = workspace_.qdldl_workspace.x[settings_.kkt_pinv[i]];
     }
+  }
+  for (int z_index = 0; z_index < get_z_dim(); ++z_index) {
+    const int jacobian_index = mco_.jacobian_g.indptr[z_index];
+    if (mco_.jacobian_g.indptr[z_index + 1] != jacobian_index + 1) {
+      continue;
+    }
+    const double diagonal = workspace_.singleton_diagonals[z_index];
+    if (!std::isfinite(diagonal) || diagonal <= 0.0) {
+      continue;
+    }
+    const int x_index = mco_.jacobian_g.ind[jacobian_index];
+    const double coefficient = workspace_.singleton_coefficients[z_index];
+    v[z_offset + z_index] =
+        (coefficient * v[x_index] - b[z_offset + z_index]) / diagonal;
   }
 }
 
@@ -321,11 +386,14 @@ auto KKTWorkspace::mem_assign(int kkt_dim, int kkt_nnz, unsigned char *mem_ptr)
   return cum_size;
 }
 
-void Workspace::reserve(int kkt_dim, int kkt_nnz, int kkt_L_nnz) {
+void Workspace::reserve(int kkt_dim, int z_dim, int kkt_nnz, int kkt_L_nnz) {
   kkt_workspace.reserve(kkt_dim, kkt_nnz);
   qdldl_workspace.reserve(kkt_dim, kkt_L_nnz);
   permutation_workspace = new int[kkt_dim];
   permuted_lhs_data_indices = new int[kkt_nnz];
+  singleton_schur_workspace = new double[kkt_dim];
+  singleton_coefficients = new double[z_dim];
+  singleton_diagonals = new double[z_dim];
 }
 
 void Workspace::free() {
@@ -333,9 +401,12 @@ void Workspace::free() {
   qdldl_workspace.free();
   delete[] permutation_workspace;
   delete[] permuted_lhs_data_indices;
+  delete[] singleton_schur_workspace;
+  delete[] singleton_coefficients;
+  delete[] singleton_diagonals;
 }
 
-auto Workspace::mem_assign(int kkt_dim, int kkt_nnz, int kkt_L_nnz,
+auto Workspace::mem_assign(int kkt_dim, int z_dim, int kkt_nnz, int kkt_L_nnz,
                            unsigned char *mem_ptr) -> int {
   int cum_size = 0;
 
@@ -348,6 +419,17 @@ auto Workspace::mem_assign(int kkt_dim, int kkt_nnz, int kkt_L_nnz,
   permuted_lhs_data_indices =
       reinterpret_cast<decltype(permuted_lhs_data_indices)>(mem_ptr + cum_size);
   cum_size += kkt_nnz * sizeof(int);
+
+  cum_size = align_memory_offset(cum_size, alignof(double));
+  singleton_schur_workspace =
+      reinterpret_cast<decltype(singleton_schur_workspace)>(mem_ptr + cum_size);
+  cum_size += kkt_dim * sizeof(double);
+  singleton_coefficients =
+      reinterpret_cast<decltype(singleton_coefficients)>(mem_ptr + cum_size);
+  cum_size += z_dim * sizeof(double);
+  singleton_diagonals =
+      reinterpret_cast<decltype(singleton_diagonals)>(mem_ptr + cum_size);
+  cum_size += z_dim * sizeof(double);
 
   return cum_size;
 }

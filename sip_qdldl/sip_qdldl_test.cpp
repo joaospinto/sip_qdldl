@@ -60,6 +60,7 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
                             const double r1, const double r2, const double r3,
                             const double w,
                             const double factorization_regularization,
+                            const bool regularize_z,
                             const char *factorization_error) {
   require(provider.factor(&w, r1, &r2, &r3, factorization_regularization),
           factorization_error);
@@ -80,8 +81,10 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
   for (int i = 0; i < y_dim; ++i) {
     result_y[i] -= factorization_regularization * solution[x_dim + i];
   }
-  for (int i = 0; i < z_dim; ++i) {
-    result_z[i] -= factorization_regularization * solution[x_dim + y_dim + i];
+  if (regularize_z) {
+    for (int i = 0; i < z_dim; ++i) {
+      result_z[i] -= factorization_regularization * solution[x_dim + y_dim + i];
+    }
   }
 
   const std::array result{result_x[0], result_x[1], result_y[0], result_z[0]};
@@ -98,12 +101,14 @@ void run_case(bool permuted, bool use_mem_assign) {
   sip_qdldl::Workspace workspace;
   std::vector<unsigned char> memory;
   if (use_mem_assign) {
-    memory.resize(sip_qdldl::Workspace::num_bytes(kkt_dim, kkt_nnz, kkt_l_nnz));
-    require(workspace.mem_assign(kkt_dim, kkt_nnz, kkt_l_nnz, memory.data()) ==
+    memory.resize(
+        sip_qdldl::Workspace::num_bytes(kkt_dim, z_dim, kkt_nnz, kkt_l_nnz));
+    require(workspace.mem_assign(kkt_dim, z_dim, kkt_nnz, kkt_l_nnz,
+                                 memory.data()) ==
                 static_cast<int>(memory.size()),
             "Workspace::num_bytes does not match Workspace::mem_assign");
   } else {
-    workspace.reserve(kkt_dim, kkt_nnz, kkt_l_nnz);
+    workspace.reserve(kkt_dim, z_dim, kkt_nnz, kkt_l_nnz);
   }
 
   constexpr std::array permutation{2, 0, 3, 1};
@@ -115,7 +120,7 @@ void run_case(bool permuted, bool use_mem_assign) {
 
   // The first factorization establishes the symbolic structure, including a
   // regularization diagonal missing from the supplied Hessian pattern.
-  check_factor_and_solve(provider, 1.0, 0.5, 0.75, 1.25, 0.0,
+  check_factor_and_solve(provider, 1.0, 0.5, 0.75, 1.25, 0.0, false,
                          permuted ? "initial permuted factorization failed"
                                   : "initial unpermuted factorization failed");
 
@@ -125,14 +130,21 @@ void run_case(bool permuted, bool use_mem_assign) {
   model.upper_hessian_lagrangian.data[1] = 0.0;
   model.jacobian_c.data[0] = 0.5;
   model.jacobian_g.data[0] = 4.0;
-  check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25, 0.0,
+  check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25, 0.0, false,
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
 
   check_factor_and_solve(
-      provider, 0.25, 2.0, 1.5, 0.25, 0.125,
+      provider, 0.25, 2.0, 1.5, 0.25, 0.125, false,
       permuted ? "factorization-regularized permuted factorization failed"
                : "factorization-regularized unpermuted factorization failed");
+
+  // A non-positive singleton diagonal cannot be eliminated, so the provider
+  // retains the original coupled KKT row.
+  check_factor_and_solve(
+      provider, 0.25, 2.0, 1.5, -1.5, 0.125, true,
+      permuted ? "non-eliminated permuted factorization failed"
+               : "non-eliminated unpermuted factorization failed");
 
   if (!use_mem_assign) {
     workspace.free();
@@ -167,9 +179,9 @@ void check_odd_dimension_memory_alignment() {
           "QDLDL D is misaligned");
 
   std::vector<unsigned char> workspace_memory(
-      sip_qdldl::Workspace::num_bytes(dim, nnz, nnz));
+      sip_qdldl::Workspace::num_bytes(dim, 1, nnz, nnz));
   sip_qdldl::Workspace workspace;
-  require(workspace.mem_assign(dim, nnz, nnz, workspace_memory.data()) ==
+  require(workspace.mem_assign(dim, 1, nnz, nnz, workspace_memory.data()) ==
               static_cast<int>(workspace_memory.size()),
           "Workspace::num_bytes does not match mem_assign for odd dimensions");
   require(reinterpret_cast<std::uintptr_t>(workspace.kkt_workspace.lhs.data) %
@@ -185,6 +197,88 @@ void check_odd_dimension_memory_alignment() {
                   alignof(double) ==
               0,
           "nested QDLDL Lx is misaligned");
+  require(
+      reinterpret_cast<std::uintptr_t>(workspace.singleton_schur_workspace) %
+              alignof(double) ==
+          0,
+      "singleton Schur workspace is misaligned");
+}
+
+void check_regularization_of_retained_inequality_row() {
+  constexpr int retained_x_dim = 2;
+  constexpr int retained_z_dim = 1;
+  constexpr int retained_kkt_dim = retained_x_dim + retained_z_dim;
+  constexpr int retained_kkt_nnz = 5;
+  constexpr int retained_kkt_l_nnz = 3;
+
+  sip_qdldl::ModelCallbackOutput model;
+  model.reserve(retained_x_dim, retained_z_dim, 0, 2, 0, 2, true, true);
+
+  auto &hessian = model.upper_hessian_lagrangian;
+  hessian.rows = retained_x_dim;
+  hessian.cols = retained_x_dim;
+  hessian.is_transposed = false;
+  hessian.indptr[0] = 0;
+  hessian.indptr[1] = 1;
+  hessian.indptr[2] = 2;
+  hessian.ind[0] = 0;
+  hessian.ind[1] = 1;
+  hessian.data[0] = 4.0;
+  hessian.data[1] = 5.0;
+
+  auto &jacobian_c = model.jacobian_c;
+  jacobian_c.rows = retained_x_dim;
+  jacobian_c.cols = 0;
+  jacobian_c.is_transposed = true;
+  jacobian_c.indptr[0] = 0;
+
+  auto &jacobian_g = model.jacobian_g;
+  jacobian_g.rows = retained_x_dim;
+  jacobian_g.cols = retained_z_dim;
+  jacobian_g.is_transposed = true;
+  jacobian_g.indptr[0] = 0;
+  jacobian_g.indptr[1] = 2;
+  jacobian_g.ind[0] = 0;
+  jacobian_g.ind[1] = 1;
+  jacobian_g.data[0] = 1.0;
+  jacobian_g.data[1] = 2.0;
+
+  sip_qdldl::Workspace workspace;
+  workspace.reserve(retained_kkt_dim, retained_z_dim, retained_kkt_nnz,
+                    retained_kkt_l_nnz);
+  const sip_qdldl::Settings settings{};
+  sip_qdldl::CallbackProvider provider(settings, model, workspace);
+
+  constexpr double w = 1.25;
+  constexpr double r1 = 0.2;
+  constexpr double r3 = 0.3;
+  constexpr double factorization_regularization = 0.125;
+  require(provider.factor(&w, r1, nullptr, &r3, factorization_regularization),
+          "retained inequality factorization failed");
+
+  const std::array rhs{1.0, -2.0, 3.0};
+  std::array<double, retained_kkt_dim> solution{};
+  provider.solve(rhs.data(), solution.data());
+
+  std::array<double, retained_x_dim> result_x{};
+  std::array<double, retained_z_dim> result_z{};
+  provider.add_Kx_to_y(&w, r1, nullptr, &r3, solution.data(), nullptr,
+                       solution.data() + retained_x_dim, result_x.data(),
+                       nullptr, result_z.data());
+  for (int i = 0; i < retained_x_dim; ++i) {
+    result_x[i] += factorization_regularization * solution[i];
+  }
+  result_z[0] -= factorization_regularization * solution[retained_x_dim];
+
+  require(std::fabs(result_x[0] - rhs[0]) < 1e-9,
+          "retained inequality solve has an inaccurate first primal row");
+  require(std::fabs(result_x[1] - rhs[1]) < 1e-9,
+          "retained inequality solve has an inaccurate second primal row");
+  require(std::fabs(result_z[0] - rhs[2]) < 1e-9,
+          "retained inequality solve has an inaccurate inequality row");
+
+  workspace.free();
+  model.free();
 }
 
 } // namespace
@@ -196,6 +290,7 @@ int main() {
     run_case(false, true);
     run_case(true, true);
     check_odd_dimension_memory_alignment();
+    check_regularization_of_retained_inequality_row();
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     return 1;
