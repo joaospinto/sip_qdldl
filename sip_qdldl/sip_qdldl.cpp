@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cassert>
 #include <cmath>
+#include <cstdio>
+#include <limits>
 
 #include <qdldl.h>
 
@@ -210,10 +212,35 @@ bool CallbackProvider::factor(const double *w, const double r1,
       workspace_.qdldl_workspace.bwork, workspace_.qdldl_workspace.iwork,
       workspace_.qdldl_workspace.fwork);
 
-  if (num_pos_D_entries < 0) {
-    return false;
+  if (num_pos_D_entries != get_x_dim()) {
+    double min_abs_nonzero = std::numeric_limits<double>::infinity();
+    double max_abs = 0.0;
+    int zero_count = 0;
+    int nonfinite_count = 0;
+    const int nnz = lhs.indptr[lhs.cols];
+    for (int i = 0; i < nnz; ++i) {
+      if (!std::isfinite(lhs.data[i])) {
+        ++nonfinite_count;
+        continue;
+      }
+      const double abs_value = std::abs(lhs.data[i]);
+      if (abs_value == 0.0) {
+        ++zero_count;
+      } else {
+        min_abs_nonzero = std::min(min_abs_nonzero, abs_value);
+        max_abs = std::max(max_abs, abs_value);
+      }
+    }
+    std::fprintf(
+        stderr,
+        "QDLDL_FACTOR_FAILURE x=%d y=%d z=%d positive=%d r1=%.17g "
+        "factor_regularization=%.17g min_abs_nonzero=%.17g max_abs=%.17g "
+        "zeros=%d nonfinite=%d\n",
+        get_x_dim(), get_y_dim(), get_z_dim(), num_pos_D_entries, r1,
+        factorization_regularization, min_abs_nonzero, max_abs, zero_count,
+        nonfinite_count);
   }
-  return num_pos_D_entries == get_x_dim();
+  return num_pos_D_entries >= 0 && num_pos_D_entries == get_x_dim();
 }
 
 void CallbackProvider::solve(const double *b, double *v) {
