@@ -57,11 +57,10 @@ void initialize_model(sip_qdldl::ModelCallbackOutput &model) {
 }
 
 void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
-                            const double r1, const double r2, const double r3,
-                            const double w, const char *factorization_error) {
-  const std::array<double, x_dim> bound_diagonal{0.125, 0.25};
-  require(provider.factor(&w, r1, &r2, &r3, bound_diagonal.data()),
-          factorization_error);
+                            const std::array<double, x_dim> &r1,
+                            const double r2, const double r3, const double w,
+                            const char *factorization_error) {
+  require(provider.factor(&w, r1.data(), &r2, &r3), factorization_error);
 
   const std::array rhs{1.0, -2.0, 3.0, -4.0};
   std::array<double, kkt_dim> solution{};
@@ -70,7 +69,7 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
   std::array<double, x_dim> result_x{};
   std::array<double, y_dim> result_y{};
   std::array<double, z_dim> result_z{};
-  provider.add_Kx_to_y(&w, r1, &r2, &r3, bound_diagonal.data(), solution.data(),
+  provider.add_Kx_to_y(&w, r1.data(), &r2, &r3, solution.data(),
                        solution.data() + x_dim, solution.data() + x_dim + y_dim,
                        result_x.data(), result_y.data(), result_z.data());
 
@@ -105,7 +104,7 @@ void run_case(bool permuted, bool use_mem_assign) {
 
   // The first factorization establishes the symbolic structure, including a
   // regularization diagonal missing from the supplied Hessian pattern.
-  check_factor_and_solve(provider, 1.0, 0.5, 0.75, 1.25,
+  check_factor_and_solve(provider, {1.125, 1.25}, 0.5, 0.75, 1.25,
                          permuted ? "initial permuted factorization failed"
                                   : "initial unpermuted factorization failed");
 
@@ -115,7 +114,7 @@ void run_case(bool permuted, bool use_mem_assign) {
   model.upper_hessian_lagrangian.data[1] = 0.0;
   model.jacobian_c.data[0] = 0.5;
   model.jacobian_g.data[0] = 4.0;
-  check_factor_and_solve(provider, 0.25, 2.0, 1.5, 0.25,
+  check_factor_and_solve(provider, {0.375, 0.5}, 2.0, 1.5, 0.25,
                          permuted ? "cached permuted factorization failed"
                                   : "cached unpermuted factorization failed");
 

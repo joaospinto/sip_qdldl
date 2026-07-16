@@ -162,13 +162,12 @@ public:
   CallbackProvider(const Settings &settings, ModelCallbackOutput &mco,
                    Workspace &workspace);
 
-  bool factor(const double *w, const double r1, const double *r2,
-              const double *r3, const double *bound_diagonal);
+  bool factor(const double *w, const double *r1, const double *r2,
+              const double *r3);
   void solve(const double *b, double *v);
-  void add_Kx_to_y(const double *w, const double r1, const double *r2,
-                   const double *r3, const double *bound_diagonal,
-                   const double *x_x, const double *x_y, const double *x_z,
-                   double *y_x, double *y_y, double *y_z);
+  void add_Kx_to_y(const double *w, const double *r1, const double *r2,
+                   const double *r3, const double *x_x, const double *x_y,
+                   const double *x_z, double *y_x, double *y_y, double *y_z);
   void add_Hx_to_y(const double *x, double *y);
   void add_Cx_to_y(const double *x, double *y);
   void add_CTx_to_y(const double *x, double *y);
@@ -177,13 +176,13 @@ public:
 
 private:
   // Builds the upper-triangle representation of the 3x3 KKT LHS:
-  //  K = [[ H + r1 I_x + diag(d)       C.T           G.T      ]
-  //       [     C                  -diag(r2)          0       ]
-  //       [     G                       0       -W - diag(r3) ]]
-  // Note that W is a diagonal matrix, r1 is a non-negative scalar, r2 has
-  // length y_dim, r3 has length z_dim, and d has length x_dim or is null.
-  void build_lhs(const double *w, const double r1, const double *r2,
-                 const double *r3, const double *bound_diagonal);
+  //  K = [[ H + diag(r1)      C.T           G.T      ]
+  //       [       C        -diag(r2)         0       ]
+  //       [       G             0      -W - diag(r3) ]]
+  // Note that W is diagonal, and r1, r2, and r3 have lengths x_dim, y_dim,
+  // and z_dim, respectively.
+  void build_lhs(const double *w, const double *r1, const double *r2,
+                 const double *r3);
 
   int get_x_dim() const;
   int get_y_dim() const;
