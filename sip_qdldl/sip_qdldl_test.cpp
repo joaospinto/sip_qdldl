@@ -59,7 +59,9 @@ void initialize_model(sip_qdldl::ModelCallbackOutput &model) {
 void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
                             const double r1, const double r2, const double r3,
                             const double w, const char *factorization_error) {
-  require(provider.factor(&w, r1, &r2, &r3), factorization_error);
+  const std::array<double, x_dim> bound_diagonal{0.125, 0.25};
+  require(provider.factor(&w, r1, &r2, &r3, bound_diagonal.data()),
+          factorization_error);
 
   const std::array rhs{1.0, -2.0, 3.0, -4.0};
   std::array<double, kkt_dim> solution{};
@@ -68,7 +70,7 @@ void check_factor_and_solve(sip_qdldl::CallbackProvider &provider,
   std::array<double, x_dim> result_x{};
   std::array<double, y_dim> result_y{};
   std::array<double, z_dim> result_z{};
-  provider.add_Kx_to_y(&w, r1, &r2, &r3, solution.data(),
+  provider.add_Kx_to_y(&w, r1, &r2, &r3, bound_diagonal.data(), solution.data(),
                        solution.data() + x_dim, solution.data() + x_dim + y_dim,
                        result_x.data(), result_y.data(), result_z.data());
 

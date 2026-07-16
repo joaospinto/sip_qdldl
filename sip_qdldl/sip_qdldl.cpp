@@ -28,7 +28,8 @@ int CallbackProvider::get_kkt_dim() const {
 }
 
 void CallbackProvider::build_lhs(const double *w, const double r1,
-                                 const double *r2, const double *r3) {
+                                 const double *r2, const double *r3,
+                                 const double *bound_diagonal) {
   // This function builds the following matrix in CSC format:
   // [ H + r1 I     C.T          G.T    ]
   // [    0       -diag(r2)       0     ]
@@ -47,9 +48,11 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
 
   lhs.indptr[0] = k;
 
-  // Fill the first block-column (H + r1 I).
+  // Fill the first block-column (H + r1 I + diag(d)).
   for (int i = 0; i < x_dim; ++i) {
-    bool added_r1_term = false;
+    const double diagonal_update =
+        r1 + (bound_diagonal == nullptr ? 0.0 : bound_diagonal[i]);
+    bool added_diagonal = false;
     for (int l = mco_.upper_hessian_lagrangian.indptr[i];
          l < mco_.upper_hessian_lagrangian.indptr[i + 1]; ++l) {
       const int j = mco_.upper_hessian_lagrangian.ind[l];
@@ -57,15 +60,15 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
         lhs.ind[k] = mco_.upper_hessian_lagrangian.ind[l];
         lhs.data[k] = mco_.upper_hessian_lagrangian.data[l];
         if (i == mco_.upper_hessian_lagrangian.ind[l]) {
-          lhs.data[k] += r1;
-          added_r1_term = true;
+          lhs.data[k] += diagonal_update;
+          added_diagonal = true;
         }
         ++k;
       }
     }
-    if (!added_r1_term) {
+    if (!added_diagonal) {
       lhs.ind[k] = i;
-      lhs.data[k] = r1;
+      lhs.data[k] = diagonal_update;
       ++k;
     }
     lhs.indptr[i + 1] = k;
@@ -109,8 +112,9 @@ void CallbackProvider::build_lhs(const double *w, const double r1,
 }
 
 bool CallbackProvider::factor(const double *w, const double r1,
-                              const double *r2, const double *r3) {
-  build_lhs(w, r1, r2, r3);
+                              const double *r2, const double *r3,
+                              const double *bound_diagonal) {
+  build_lhs(w, r1, r2, r3, bound_diagonal);
 
   if (settings_.permute_kkt_system) {
     assert(settings_.kkt_pinv != nullptr);
@@ -187,6 +191,7 @@ void CallbackProvider::solve(const double *b, double *v) {
 
 void CallbackProvider::add_Kx_to_y(const double *w, const double r1,
                                    const double *r2, const double *r3,
+                                   const double *bound_diagonal,
                                    const double *x_x, const double *x_y,
                                    const double *x_z, double *y_x, double *y_y,
                                    double *y_z) {
@@ -199,7 +204,8 @@ void CallbackProvider::add_Kx_to_y(const double *w, const double r1,
   const int y_dim = get_y_dim();
   const int z_dim = get_z_dim();
   for (int i = 0; i < x_dim; ++i) {
-    y_x[i] += r1 * x_x[i];
+    y_x[i] +=
+        (r1 + (bound_diagonal == nullptr ? 0.0 : bound_diagonal[i])) * x_x[i];
   }
   for (int i = 0; i < y_dim; ++i) {
     y_y[i] -= r2[i] * x_y[i];
